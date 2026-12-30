@@ -536,13 +536,13 @@ class Harness
         File.WriteAllText(Path.Combine(updBase, "data", "titles.json"), "MY-TITLES");
         File.WriteAllText(Path.Combine(updSrc, AppInfo.ExeName), "NEW-EXE");
         File.WriteAllText(Path.Combine(updSrc, "ffmpeg.exe"), "NEW-FF");
-        File.WriteAllText(Path.Combine(updSrc, "newfile.txt"), "NEW-FILE");
+        File.WriteAllText(Path.Combine(updSrc, "NOTICE.txt"), "NEW-FILE");
         File.WriteAllText(Path.Combine(updSrc, "settings.ini"), "SHOULD-NOT-COPY");
         UpdateCore.ApplyUpdate(updSrc, updBase, updBackup, null);
         Check("update swap installs new exe+ffmpeg",
             File.ReadAllText(Path.Combine(updBase, AppInfo.ExeName)) == "NEW-EXE"
             && File.ReadAllText(Path.Combine(updBase, "ffmpeg.exe")) == "NEW-FF"
-            && File.ReadAllText(Path.Combine(updBase, "newfile.txt")) == "NEW-FILE");
+            && File.ReadAllText(Path.Combine(updBase, "NOTICE.txt")) == "NEW-FILE");
         Check("update keeps settings+data",
             File.ReadAllText(Path.Combine(updBase, "settings.ini")) == "PageName0=আমার"
             && File.ReadAllText(Path.Combine(updBase, "data", "titles.json")) == "MY-TITLES");
@@ -558,7 +558,7 @@ class Harness
         File.WriteAllText(Path.Combine(rbBase, AppInfo.ExeName), "OLD-EXE");
         File.WriteAllText(Path.Combine(rbBase, "ffmpeg.exe"), "OLD-FF");
         File.WriteAllText(Path.Combine(rbSrc, AppInfo.ExeName), "NEW-EXE");
-        File.WriteAllText(Path.Combine(rbSrc, "aaa.txt"), "AAA");
+        File.WriteAllText(Path.Combine(rbSrc, "README-aaa.txt"), "AAA");
         File.WriteAllText(Path.Combine(rbSrc, "ffmpeg.exe"), "NEW-FF");
         bool threw = false;
         try {
@@ -575,7 +575,7 @@ class Harness
             && File.ReadAllText(Path.Combine(rbBase, AppInfo.ExeName)) == "OLD-EXE");
         Check("rollback restores ffmpeg + removes added file",
             File.ReadAllText(Path.Combine(rbBase, "ffmpeg.exe")) == "OLD-FF"
-            && !File.Exists(Path.Combine(rbBase, "aaa.txt")));
+            && !File.Exists(Path.Combine(rbBase, "README-aaa.txt")));
         // failure at exe swap itself -> .old restored
         bool threw2 = false;
         try {
@@ -676,9 +676,9 @@ class Harness
         shinePlan.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
         shinePlan.Opt.LogoShine = true;
         string shineArgs = FfmpegVideo.BuildExport(shinePlan);
-        Check("logo flip+shine 30s cycle when enabled",
+        Check("logo flip 30s cycle, geq shine removed (audit speed)",
             shineArgs.Contains("mod(t\\,30)")
-            && shineArgs.Contains("between(mod(t\\,30)\\,27.5\\,28.6)")
+            && !shineArgs.Contains("geq=")
             && !shineArgs.Contains("mod(t\\,9)"));
         shinePlan.Opt.Animation = false;
         Check("animation off kills shine too",
@@ -869,7 +869,7 @@ class Harness
             SingleInstance.MayRun(true) && !SingleInstance.MayRun(false));
         Check("single instance mutex name stable",
             SingleInstance.MutexName.Contains("BanshkhaliJamaatMediaStudio"));
-        Check("version 0.9.0", AppInfo.Version == "0.9.0");
+        Check("version 0.9.1", AppInfo.Version == "0.9.1");
 
 
         // ================= v0.9.0 glitch phase (Phase 4) =================
@@ -1036,6 +1036,65 @@ class Harness
             capCache.Put(ThumbCache.Key(0, "t" + i, "s"), "v" + i);
         Check("thumb cache capped (M-18)",
             capCache.Count == ThumbCache.MaxItems);
+
+
+        // ===== v0.9.1 audit-fix adversarial =====
+        bool ThrowsInvalid(Action a){ try{a();return false;}catch(InvalidDataException){return true;} }
+        Check("manifest traversal version rejected", ThrowsInvalid(()=>
+            UpdateCore.ParseManifest("{\"version\":\"../../evil\",\"zipUrl\":\"https://x/y.zip\",\"sha256\":\""+new string('a',64)+"\"}")));
+        Check("manifest non-hex sha rejected", ThrowsInvalid(()=>
+            UpdateCore.ParseManifest("{\"version\":\"0.9.1\",\"zipUrl\":\"https://x/y.zip\",\"sha256\":\""+new string('z',64)+"\"}")));
+        Check("manifest valid accepted", UpdateCore.ParseManifest(
+            "{\"version\":\"0.9.1\",\"zipUrl\":\"https://x/y.zip\",\"sha256\":\""+new string('A',64)+"\"}").version=="0.9.1");
+        Check("installable whitelist", UpdateCore.IsInstallableFile("Banshkhali Jamaat Media Studio.exe")
+            && UpdateCore.IsInstallableFile("ffmpeg.exe")
+            && !UpdateCore.IsInstallableFile("settings.ini.bak")
+            && !UpdateCore.IsInstallableFile("error-log.txt")
+            && !UpdateCore.IsInstallableFile("data/titles.json")
+            && !UpdateCore.IsInstallableFile("evil.bat"));
+        // title wrong-person
+        var ts2=new TitleStoreData(); ts2.Org0.Add(new TitleEntry{Title="আমীর",Name="আসল ব্যক্তি",PhotoPath="a.jpg"});
+        ts2.Org0.Add(new TitleEntry{Title="সেক্রেটারি",Name="দ্বিতীয়",PhotoPath="b.jpg"});
+        ts2.Org0.Add(new TitleEntry{Title="সদস্য"});
+        var ed=new TitleListEditor(ts2,0);
+        ed.Save(-1,"আমীর","","",true);
+        Check("force-add existing does not erase person", ts2.Org0[0].Name=="আসল ব্যক্তি"&&ts2.Org0[0].PhotoPath=="a.jpg"&&ts2.Org0.Count==3);
+        ed.Save(1,"আমীর","","",false);
+        Check("rename onto existing no inherit, blank honoured", ts2.Org0.Count==2&&ts2.Org0[0].Title=="আমীর"&&ts2.Org0[0].Name==""&&ts2.Org0[0].PhotoPath=="");
+        Check("blank title rejected", ThrowsInvalid(()=>ed.Save(-1,"  ","x","",true)));
+        // deleted speakers stay deleted
+        var pd=new ProjectData{Type="video-wide",Speakers=new List<SpeakerEntry>()};
+        pd.Fields["name"]="পুরনো নাম"; pd.PhotoPath="card.jpg";
+        Check("deleted-all speakers stay empty", pd.EnsureSpeakers().Count==0);
+        var pl=new ProjectData{Type="video-wide",Speakers=null,PhotoPath="card.jpg"};
+        Check("legacy no name/title no speaker from card photo", pl.EnsureSpeakers().Count==0);
+        var pl2=new ProjectData{Type="video-wide",Speakers=null,PhotoPath="card.jpg"};
+        pl2.Fields["name"]="নাম"; pl2.Fields["title"]="আমীর";
+        var leg=pl2.EnsureSpeakers();
+        Check("legacy speaker photo not card photo", leg.Count==1&&leg[0].PhotoPath=="");
+        // overlap/end blocking
+        var op=new VideoExportPlan{DesignId="video-wide",OutputPath="o.mp4"};
+        op.Clips.Add(new ClipItem{Path="c.mp4",Duration=20,HasAudio=true});
+        op.Speakers.Add(new SpeakerEntry{Name="ক",Start=1,Duration=6});
+        op.Speakers.Add(new SpeakerEntry{Name="খ",Start=5,Duration=6});
+        Check("overlap speakers block export", op.Validate().Count>0);
+        op.Speakers[1].Start=18; op.Speakers[1].Duration=6;
+        Check("speaker end beyond footage blocks", op.Validate().Count>0);
+        op.Speakers[1].Start=8; op.Speakers[1].Duration=6;
+        Check("valid speakers pass", op.Validate().Count==0);
+        op.Clips[0].Duration=double.PositiveInfinity;
+        Check("infinity clip blocks/normalized finite", op.Validate().Count>0||!double.IsInfinity(op.Clips[0].Duration));
+        // ticker/loudness/speed graph
+        var tp2=new VideoExportPlan{DesignId="video-wide-news",OutputPath="o.mp4"};
+        tp2.Clips.Add(new ClipItem{Path="c.mp4",Duration=30,HasAudio=true});
+        tp2.Layers.Add(new LayerFile("ticker","t.png",300,980,1620,64));
+        tp2.Layers.Add(new LayerFile("logo","l.png",1740,30,150,150));
+        tp2.Opt.TickerOn=true; tp2.Opt.LogoShine=true;
+        string ga=FfmpegVideo.BuildExport(tp2);
+        Check("ticker tiled no blank loop", ga.Contains("hstack")&&!ga.Contains("pad=iw+"));
+        Check("no geq anywhere", !ga.Contains("geq="));
+        Check("loudnorm+limiter+superfast+bt709", ga.Contains("loudnorm=I=-14")&&ga.Contains("alimiter")&&ga.Contains("superfast")&&ga.Contains("bt709"));
+        Check("compare versions overflow safe", UpdateCore.CompareVersions("99999999999.0","1.0")>0);
 
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {

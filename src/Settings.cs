@@ -268,21 +268,61 @@ namespace BanshkhaliJamaatStudio
                After either, the list text, selection and boxes all
                show the saved entry. */
             Action<bool> saveTitle = forceAdd => {
-                if (titleBox.Text.Trim().Length == 0) {
+                if (_updateBusy || UpdateGuard.IsRunning) {
+                    MessageBox.Show("আপডেট চলছে — আপডেট শেষ হলে আবার চেষ্টা করুন।");
+                    return;
+                }
+                string title = titleBox.Text.Trim();
+                if (title.Length == 0) {
                     MessageBox.Show("পদবি লিখুন।"); return;
                 }
                 int selected = list.SelectedIndex;
+                bool adding = forceAdd || selected < 0
+                    || selected >= titleEditor.Entries.Count;
+                var existing = TitleApply.FindExact(
+                    titleEditor.Entries, title);
+                if (adding && existing != null) {
+                    /* Audit C4: force-adding an existing পদবি must
+                       never erase/inherit its saved name/photo.
+                       Change nothing; select it so the user can edit
+                       it deliberately with "সেভ করুন". */
+                    MessageBox.Show("এই পদবি (\"" + title + "\") আগেই তালিকায়"
+                        + " আছে — আগের নাম ও ছবি বদলানো হয়নি।\n"
+                        + "বদলাতে চাইলে তালিকা থেকে সিলেক্ট করে নাম/ছবি"
+                        + " ঠিক করে \"সেভ করুন\" চাপুন।");
+                    int idx = titleEditor.Entries.IndexOf(existing);
+                    if (idx >= 0) {
+                        list.SelectedIndex = idx; // handler syncs
+                        syncFromEntry(existing);
+                    }
+                    return;
+                }
+                if (!adding && existing != null
+                        && !object.ReferenceEquals(existing,
+                            titleEditor.Entries[selected])) {
+                    var answer = MessageBox.Show(
+                        "এই পদবি (\"" + title + "\") আগেই তালিকায় আছে।\n"
+                        + "চালিয়ে গেলে আগের এন্ট্রিটি বাদ যাবে এবং বাক্সে"
+                        + " এখন যা নাম/ছবি আছে ঠিক তাই থাকবে"
+                        + " (খালি থাকলে খালিই থাকবে)। চালিয়ে যাবেন?",
+                        "পদবি আগেই আছে", MessageBoxButtons.YesNo);
+                    if (answer != DialogResult.Yes) return;
+                }
                 // a brand-new title must not inherit the selected
                 // person's photo unless one was picked for it (M-12)
                 string photo = forceAdd && !_photoPickedForCurrent
                     ? "" : _pendingPhoto;
-                titleEditor.Save(selected,
-                    titleBox.Text, nameBox.Text, photo, forceAdd);
+                try {
+                    titleEditor.Save(selected,
+                        titleBox.Text, nameBox.Text, photo, forceAdd);
+                } catch (InvalidDataException ex) {
+                    MessageBox.Show(ex.Message);
+                    return;
+                }
                 /* Rebuild the list from the entries: Save may insert
                    before the final সদস্য, update an existing title,
                    or merge away a duplicate — rebuilding keeps the
                    UI exactly in sync in every case. */
-                string savedTitle = titleBox.Text.Trim();
                 list.BeginUpdate();
                 list.Items.Clear();
                 foreach (var entry in titleEditor.Entries)
@@ -290,7 +330,7 @@ namespace BanshkhaliJamaatStudio
                 list.EndUpdate();
                 int savedIndex = -1;
                 for (int i = 0; i < titleEditor.Entries.Count; i++)
-                    if (titleEditor.Entries[i].Title == savedTitle) {
+                    if (titleEditor.Entries[i].Title == title) {
                         savedIndex = i; break;
                     }
                 if (savedIndex >= 0) {
@@ -341,6 +381,25 @@ namespace BanshkhaliJamaatStudio
             try { status.Text = text; } catch { }
         }
 
+        /* Single place that flips the update lock (audit C2):
+           _updateBusy mirror + shared UpdateGuard + hard UI lock
+           (nav/content disabled). UI thread only. Returns false if
+           an update is already running. */
+        bool SetUpdateBusy(bool busy)
+        {
+            if (busy) {
+                if (_updateBusy) return true;
+                if (!UpdateGuard.TryBegin()) return false;
+                _updateBusy = true;
+                SetUpdateLock(true);
+                return true;
+            }
+            _updateBusy = false;
+            UpdateGuard.End();
+            SetUpdateLock(false);
+            return true;
+        }
+
         void CheckUpdate(Label status)
         {
             if (ExportGuard.IsRunning) {
@@ -348,8 +407,8 @@ namespace BanshkhaliJamaatStudio
                     "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
                 return;
             }
-            if (_updateBusy) return;
-            _updateBusy = true;
+            if (_updateBusy || UpdateGuard.IsRunning) return;
+            if (!SetUpdateBusy(true)) return;
             SetUpdateStatus(status, "আপডেট চেক হচ্ছে…");
             var thread = new Thread(() => {
                 try {
@@ -357,7 +416,7 @@ namespace BanshkhaliJamaatStudio
                     var manifest = UpdateCore.FetchManifest(url);
                     if (UpdateCore.CompareVersions(manifest.version, AppInfo.Version) <= 0) {
                         UiInvoke(() => {
-                            _updateBusy = false;
+                            SetUpdateBusy(false);
                             SetUpdateStatus(status,
                                 "আপনার সংস্করণই সর্বশেষ (v" + AppInfo.Version +
                                 ") — সার্ভারে v" + manifest.version + "।");
@@ -367,10 +426,10 @@ namespace BanshkhaliJamaatStudio
                     UiInvoke(() => {
                         if (status == null || status.IsDisposed
                                 || !_onSettings) {
-                            _updateBusy = false; return;
+                            SetUpdateBusy(false); return;
                         }
                         if (ExportGuard.IsRunning) {
-                            _updateBusy = false;
+                            SetUpdateBusy(false);
                             SetUpdateStatus(status,
                                 "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
                             return;
@@ -381,7 +440,7 @@ namespace BanshkhaliJamaatStudio
                             "আপডেট", MessageBoxButtons.YesNo);
                         if (answer == DialogResult.Yes) DownloadAndApply(manifest, status);
                         else {
-                            _updateBusy = false;
+                            SetUpdateBusy(false);
                             SetUpdateStatus(status, "আপডেট পরে করা যাবে।");
                         }
                     });
@@ -390,13 +449,13 @@ namespace BanshkhaliJamaatStudio
                     // Bengali reason, not a misleading internet error
                     ErrorLog.Append(_baseDir, "CheckUpdate", ex);
                     UiInvoke(() => {
-                        _updateBusy = false;
+                        SetUpdateBusy(false);
                         SetUpdateStatus(status, ex.Message);
                     });
                 } catch (Exception ex) {
                     ErrorLog.Append(_baseDir, "CheckUpdate", ex);
                     UiInvoke(() => {
-                        _updateBusy = false;
+                        SetUpdateBusy(false);
                         SetUpdateStatus(status,
                             "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।");
                     });
@@ -409,22 +468,68 @@ namespace BanshkhaliJamaatStudio
         void DownloadAndApply(UpdateManifest manifest, Label status)
         {
             if (ExportGuard.IsRunning) {
-                _updateBusy = false;
+                SetUpdateBusy(false);
                 SetUpdateStatus(status,
                     "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
                 return;
             }
             SetUpdateStatus(status, "ডাউনলোড হচ্ছে…");
             var thread = new Thread(() => {
+                string tmpZip = null;
+                string staging = null;
                 try {
-                    string tmpZip = Path.Combine(Path.GetTempPath(),
+                    // manifest.version is validated dotted-numeric in
+                    // Core, so it is safe inside a file name (C3)
+                    tmpZip = Path.Combine(Path.GetTempPath(),
                         "bj-update-" + manifest.version + "-"
                         + Guid.NewGuid().ToString("N") + ".zip");
                     ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                    using (var wc = new WebClient())
+                    using (var wc = new UpdateCore.UpdateWebClient())
                     using (var done = new ManualResetEventSlim(false)) {
+                        wc.TimeoutMs = 180000;
                         UpdateCore.SetNoCacheHeaders(wc);
                         Exception downloadError = null;
+                        var progressSync = new object();
+                        long received = 0, total = -1;
+                        int lastPct = -1;
+                        bool tooBig = false;
+                        DateTime lastProgress = DateTime.UtcNow;
+                        wc.DownloadProgressChanged += (s, e) => {
+                            int pct = -1;
+                            long recv, tot;
+                            lock (progressSync) {
+                                if (e.BytesReceived > received) {
+                                    received = e.BytesReceived;
+                                    lastProgress = DateTime.UtcNow;
+                                }
+                                total = e.TotalBytesToReceive;
+                                if (total > UpdateCore.MaxDownloadBytes
+                                        || received
+                                            > UpdateCore.MaxDownloadBytes)
+                                    tooBig = true;
+                                recv = received; tot = total;
+                                if (tot > 0)
+                                    pct = (int)(100 * recv / tot);
+                            }
+                            if (pct >= 0 && pct != lastPct) {
+                                lastPct = pct;
+                                string text = "ডাউনলোড হচ্ছে… "
+                                    + BengaliDate.Digits(pct.ToString())
+                                    + "% ("
+                                    + BengaliDate.Digits((recv / 1048576.0)
+                                        .ToString("0.0",
+                                            System.Globalization
+                                                .CultureInfo.InvariantCulture))
+                                    + " / "
+                                    + BengaliDate.Digits((tot / 1048576.0)
+                                        .ToString("0.0",
+                                            System.Globalization
+                                                .CultureInfo.InvariantCulture))
+                                    + " MB) — এই সময়ে সফটওয়্যার বন্ধ করবেন না।";
+                                UiInvoke(() =>
+                                    SetUpdateStatus(status, text));
+                            }
+                        };
                         wc.DownloadFileCompleted += (s, e) => {
                             downloadError = e.Error;
                             done.Set();
@@ -432,63 +537,127 @@ namespace BanshkhaliJamaatStudio
                         wc.DownloadFileAsync(new Uri(
                             UpdateCore.CacheBustUrl(manifest.zipUrl)),
                             tmpZip);
-                        // M-29: a stalled download must not hang the
-                        // update forever — cancel after 120 seconds
-                        if (!done.Wait(120000)) {
-                            try { wc.CancelAsync(); } catch { }
-                            done.Wait(5000);
-                            throw new TimeoutException(
-                                "ডাউনলোডে বেশি সময় লাগছে — ইন্টারনেট চেক করে আবার চেষ্টা করুন।");
+                        /* Audit M17: no hard 120 s cap (a 53 MB zip on a
+                           slow line needs far longer). Cancel only on
+                           a real stall — no bytes for 3 minutes — or
+                           an absurd 60-minute total, or over the size
+                           cap. */
+                        DateTime started = DateTime.UtcNow;
+                        while (!done.Wait(1000)) {
+                            bool over, stalled;
+                            lock (progressSync) {
+                                over = tooBig;
+                                stalled = DateTime.UtcNow - lastProgress
+                                    > TimeSpan.FromMinutes(3);
+                            }
+                            if (over) {
+                                try { wc.CancelAsync(); } catch { }
+                                done.Wait(5000);
+                                throw new InvalidDataException(
+                                    "Update ফাইল অস্বাভাবিক বড় — আপডেট বন্ধ করা হলো।");
+                            }
+                            if (stalled
+                                    || DateTime.UtcNow - started
+                                        > TimeSpan.FromMinutes(60)) {
+                                try { wc.CancelAsync(); } catch { }
+                                done.Wait(5000);
+                                throw new TimeoutException(
+                                    "ডাউনলোড থেমে গেছে — ইন্টারনেট চেক করে আবার চেষ্টা করুন।");
+                            }
                         }
                         if (downloadError != null) throw downloadError;
+                        // https -> http redirect downgrade check (M17);
+                        // UpdateWebClient also enforces it live
+                        if (wc.FinalUri.Length > 0
+                                && !UpdateCore.IsHttps(wc.FinalUri))
+                            throw new InvalidDataException(
+                                "Update লিংক অনিরাপদ (http) ঠিকানায় চলে গেছে — আপডেট বন্ধ করা হলো।");
                     }
+                    if (!File.Exists(tmpZip)
+                            || new FileInfo(tmpZip).Length
+                                > UpdateCore.MaxDownloadBytes)
+                        throw new InvalidDataException(
+                            "Update ফাইল অস্বাভাবিক বড় — আপডেট বন্ধ করা হলো।");
+                    UiInvoke(() => SetUpdateStatus(status,
+                        "ডাউনলোড যাচাই হচ্ছে…"));
                     if (!UpdateCore.VerifySha256(tmpZip, manifest.sha256))
                         throw new InvalidDataException("ডাউনলোড করা ফাইল যাচাই হয়নি (SHA-256 মেলেনি)।");
-                    string staging = Path.Combine(Path.GetTempPath(),
+                    staging = Path.Combine(Path.GetTempPath(),
                         "bj-update-staging-" + Guid.NewGuid().ToString("N"));
                     string srcDir = UpdateCore.ExtractUpdate(tmpZip, staging);
                     if (ExportGuard.IsRunning)
                         throw new InvalidDataException(
                             "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
-                    // staging copy + verify, back up all replaced files,
-                    // swap with rollback on any failure (C-01)
+                    UiInvoke(() => SetUpdateStatus(status,
+                        "নতুন সংস্করণ বসানো হচ্ছে…"));
+                    // staging copy + verify, back up all replaced files
+                    // into a UNIQUE folder, journal, swap with rollback
+                    // on any failure (C-01, audit C2/M18)
                     string backupDir = Path.Combine(_baseDir,
-                        "backup-v" + AppInfo.Version);
+                        "backup-v" + AppInfo.Version + "-"
+                        + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-"
+                        + Guid.NewGuid().ToString("N").Substring(0, 8));
                     UpdateCore.ApplyUpdate(srcDir, _baseDir, backupDir, null);
                     string exePath = Path.Combine(_baseDir, AppInfo.ExeName);
                     UiInvoke(() => {
-                        _updateBusy = false;
+                        /* Audit C2 restart: flag first so FormClosing
+                           cannot prompt/cancel into two instances;
+                           mutex released only immediately before the
+                           new exe starts. The update lock stays on —
+                           this process is exiting. */
+                        _restartingAfterUpdate = true;
                         MessageBox.Show("আপডেট হয়ে গেছে। সফটওয়্যার আবার চালু হচ্ছে…");
-                        Program.ReleaseSingleInstance();
-                        Process.Start(exePath);
+                        try {
+                            Program.ReleaseSingleInstance();
+                            Process.Start(exePath);
+                        } catch (Exception ex) {
+                            Program.ReacquireSingleInstance();
+                            _restartingAfterUpdate = false;
+                            ErrorLog.Append(_baseDir,
+                                "UpdateRestart", ex);
+                            SetUpdateBusy(false);
+                            SetUpdateStatus(status,
+                                "আপডেট হয়েছে, কিন্তু সফটওয়্যার নিজে থেকে"
+                                + " আবার চালু হয়নি — বন্ধ করে নিজে চালু করুন।");
+                            return;
+                        }
                         Application.Exit();
                     });
                 } catch (InvalidDataException ex) {
                     // m-17: Core's Bengali reason (https/verify/etc.)
                     ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
                     UiInvoke(() => {
-                        _updateBusy = false;
+                        SetUpdateBusy(false);
                         SetUpdateStatus(status, "আপডেট হয়নি: " + ex.Message);
                     });
                 } catch (TimeoutException ex) {
                     ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
                     UiInvoke(() => {
-                        _updateBusy = false;
+                        SetUpdateBusy(false);
                         SetUpdateStatus(status, "আপডেট হয়নি: " + ex.Message);
                     });
                 } catch (WebException ex) {
                     ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
                     UiInvoke(() => {
-                        _updateBusy = false;
+                        SetUpdateBusy(false);
                         SetUpdateStatus(status,
                             "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।");
                     });
                 } catch (Exception ex) {
                     ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
                     UiInvoke(() => {
-                        _updateBusy = false;
+                        SetUpdateBusy(false);
                         SetUpdateStatus(status, "আপডেট হয়নি: " + ex.Message);
                     });
+                } finally {
+                    try {
+                        if (tmpZip != null && File.Exists(tmpZip))
+                            File.Delete(tmpZip);
+                    } catch { }
+                    try {
+                        if (staging != null && Directory.Exists(staging))
+                            Directory.Delete(staging, true);
+                    } catch { }
                 }
             });
             thread.IsBackground = true;

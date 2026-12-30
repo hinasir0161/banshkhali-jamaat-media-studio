@@ -8,6 +8,7 @@ using System.Runtime.Serialization.Json;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace BanshkhaliJamaatStudio
 {
@@ -33,7 +34,7 @@ namespace BanshkhaliJamaatStudio
                         return s;
                 }
             } catch { }
-            return "0.9.0";
+            return "0.9.1";
         }
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
@@ -253,13 +254,43 @@ namespace BanshkhaliJamaatStudio
         }
     }
 
+    /* One update (check/download/swap) at a time (audit C2). This is
+       the shared lock every screen must consult: navigation, maker
+       build, export start and form close are all blocked while
+       IsRunning, so files can never be swapped under a running
+       export or a closing form. Settings owns TryBegin/End. */
+    public static class UpdateGuard
+    {
+        static readonly object Sync = new object();
+        static bool _running;
+        public static bool IsRunning
+        { get { lock (Sync) return _running; } }
+        /* False when an update is already running. */
+        public static bool TryBegin()
+        {
+            lock (Sync) {
+                if (_running) return false;
+                _running = true;
+                return true;
+            }
+        }
+        public static void End()
+        { lock (Sync) { _running = false; } }
+    }
+
     // ---------- settings.ini ----------
     public static class IniFile
     {
         public static Dictionary<string, string> Load(string path)
         {
-            var d = LoadOne(path);
-            if (d.Count == 0 && File.Exists(path + ".bak")) {
+            /* Audit M26: an existing settings.ini is authoritative
+               even when empty — the user may have cleared it on
+               purpose, so never resurrect .bak over it. The backup
+               is restored only when the file is missing entirely or
+               plainly corrupt (NUL bytes / unreadable). */
+            bool exists = File.Exists(path);
+            if (exists && !LooksCorrupt(path)) return LoadOne(path);
+            if (File.Exists(path + ".bak")) {
                 var bak = LoadOne(path + ".bak");
                 if (bak.Count > 0) {
                     try { AtomicFile.CopyOver(path + ".bak", path); } catch { }
@@ -268,7 +299,22 @@ namespace BanshkhaliJamaatStudio
                     return bak;
                 }
             }
-            return d;
+            return exists ? LoadOne(path)
+                : new Dictionary<string, string>();
+        }
+        static bool LooksCorrupt(string path)
+        {
+            try {
+                byte[] bytes = File.ReadAllBytes(path);
+                foreach (byte b in bytes) if (b == 0) return true;
+                // non-empty but no valid key=value line at all = corrupt;
+                // a truly empty file is a deliberate clear (M26)
+                string text = Encoding.UTF8.GetString(bytes).Trim();
+                if (text.Length == 0) return false;
+                foreach (string line in text.Split('\n'))
+                    if (line.IndexOf('=') > 0) return false;
+                return true;
+            } catch { return true; }
         }
         static Dictionary<string, string> LoadOne(string path)
         {
@@ -433,45 +479,55 @@ namespace BanshkhaliJamaatStudio
         public TitleListEditor(TitleStoreData store, int org)
         { _store = store; Org = Math.Max(0, Math.Min(2, org)); }
         public List<TitleEntry> Entries { get { return _store.ForOrg(Org); } }
-        /* Update the selected entry IN PLACE (rename keeps its place,
-           name and photo — M-12); forceAdd appends a new entry just
-           before the final সদস্য. Renaming onto an existing title
-           merges into the selected entry and removes the duplicate.
-           Returns true if a new entry was added. */
+        /* Update the selected entry IN PLACE (rename keeps its place
+           — M-12); forceAdd appends a new entry just before the
+           final সদস্য. Audit C4 data-integrity rules:
+           - a blank title is rejected (InvalidDataException, Bengali);
+           - adding a title that already exists changes NOTHING —
+             the saved name/photo are never erased or inherited
+             (returns false, entry untouched);
+           - renaming onto an existing title honours the name/photo
+             boxes exactly (blank stays blank, never inherits the
+             other entry's person), and the duplicate is removed
+             only after the boxes have been applied to the selected
+             entry.
+           Returns true only if a new entry was added. */
         public bool Save(int selectedIndex, string title, string name,
             string photoPath, bool forceAdd = false)
         {
             title = (title ?? "").Trim();
+            if (title.Length == 0)
+                throw new InvalidDataException(
+                    "পদবি লিখুন — খালি পদবি সেভ করা যাবে না।");
             var list = Entries;
-            TitleEntry entry;
-            bool added;
-            if (!forceAdd && selectedIndex >= 0 && selectedIndex < list.Count) {
-                entry = list[selectedIndex]; added = false;
-                // renamed onto another existing title: drop that duplicate
+            if (!forceAdd && selectedIndex >= 0
+                    && selectedIndex < list.Count) {
+                TitleEntry entry = list[selectedIndex];
+                // honour the boxes exactly, first
+                entry.Title = title;
+                entry.Name = (name ?? "").Trim();
+                entry.PhotoPath = photoPath ?? "";
+                // then drop any other entry with the same title
                 for (int i = list.Count - 1; i >= 0; i--)
-                    if (i != selectedIndex && list[i].Title == title) {
-                        if (string.IsNullOrEmpty(name)) name = list[i].Name;
-                        if (string.IsNullOrEmpty(photoPath))
-                            photoPath = list[i].PhotoPath;
+                    if (!object.ReferenceEquals(list[i], entry)
+                            && list[i].Title == title)
                         list.RemoveAt(i);
-                    }
-            } else {
-                // adding a title that already exists updates it instead
-                entry = TitleApply.FindExact(list, title);
-                if (entry != null) added = false;
-                else {
-                    entry = new TitleEntry();
-                    int at = list.Count;
-                    if (at > 0 && list[at - 1].Title == "সদস্য") at--;
-                    list.Insert(at, entry); added = true;
-                }
+                _store.DeletedForOrg(Org).RemoveAll(t => t == title);
+                return false;
             }
-            entry.Title = title;
-            entry.Name = (name ?? "").Trim();
-            entry.PhotoPath = photoPath ?? "";
+            // adding: an existing title is left completely untouched
+            if (TitleApply.FindExact(list, title) != null) return false;
+            var added = new TitleEntry {
+                Title = title,
+                Name = (name ?? "").Trim(),
+                PhotoPath = photoPath ?? ""
+            };
+            int at = list.Count;
+            if (at > 0 && list[at - 1].Title == "সদস্য") at--;
+            list.Insert(at, added);
             // a (re-)added default title is no longer deleted
             _store.DeletedForOrg(Org).RemoveAll(t => t == title);
-            return added;
+            return true;
         }
         public bool DeleteAt(int index)
         {
@@ -1205,8 +1261,17 @@ namespace BanshkhaliJamaatStudio
             PhotoPath = PhotoPath ?? "";
             VideoPath = VideoPath ?? "";
             SavedAt = SavedAt ?? "";
-            if (!(PhotoZoom > 0)) PhotoZoom = 1.0;
+            // NaN/Infinity from a hand-edited file must not survive
+            // (audit C5/M16): they blank the photo placement
+            if (double.IsNaN(PhotoZoom) || double.IsInfinity(PhotoZoom)
+                    || !(PhotoZoom > 0)) PhotoZoom = 1.0;
             PhotoZoom = Math.Max(0.5, Math.Min(3.0, PhotoZoom));
+            if (double.IsNaN(PhotoOffX) || double.IsInfinity(PhotoOffX))
+                PhotoOffX = 0;
+            if (double.IsNaN(PhotoOffY) || double.IsInfinity(PhotoOffY))
+                PhotoOffY = 0;
+            PhotoOffX = Math.Max(-1, Math.Min(1, PhotoOffX));
+            PhotoOffY = Math.Max(-1, Math.Min(1, PhotoOffY));
             if (Clips != null) {
                 Clips.RemoveAll(c => c == null);
                 foreach (var c in Clips) c.Normalize();
@@ -1217,23 +1282,31 @@ namespace BanshkhaliJamaatStudio
                 foreach (var sp in Speakers) sp.Normalize();
             }
         }
-        /* Old projects (no Speakers list) get one speaker entry from the
-           legacy name/title fields + LowerStart/LowerDur, so the single
-           name keeps showing in its old window. New projects keep their
-           list as saved. Always returns at least one entry. */
+        /* Audit C5: null Speakers = old project (no member saved) —
+           synthesise one entry from the legacy name/title fields so
+           the single name keeps showing. An EMPTY list is different:
+           the user deleted every speaker, and it stays empty —
+           deleted speakers never resurrect. The card PhotoPath only
+           becomes a speaker photo when a legacy name/title exists;
+           a photo alone never invents a speaker. */
         public List<SpeakerEntry> EnsureSpeakers()
         {
             Normalize();
-            if (Speakers == null || Speakers.Count == 0) {
-                string name, title;
-                Fields.TryGetValue("name", out name);
-                Fields.TryGetValue("title", out title);
-                double start = VideoOptions != null ? VideoOptions.LowerStart : 1;
-                double dur = VideoOptions != null ? VideoOptions.LowerDur : 6;
-                Speakers = new List<SpeakerEntry> {
-                    SpeakerTiming.FromLegacy(name ?? "", title ?? "",
-                        PhotoPath, start, dur) };
+            if (Speakers != null) return Speakers;
+            string name, title;
+            Fields.TryGetValue("name", out name);
+            Fields.TryGetValue("title", out title);
+            name = (name ?? "").Trim();
+            title = (title ?? "").Trim();
+            if (name.Length == 0 && title.Length == 0) {
+                Speakers = new List<SpeakerEntry>();
+                return Speakers;
             }
+            double start = VideoOptions != null ? VideoOptions.LowerStart : 1;
+            double dur = VideoOptions != null ? VideoOptions.LowerDur : 6;
+            Speakers = new List<SpeakerEntry> {
+                SpeakerTiming.FromLegacy(name, title,
+                    "", start, dur) }; // card photo is not speaker photo
             return Speakers;
         }
     }
@@ -1316,15 +1389,29 @@ namespace BanshkhaliJamaatStudio
 
     public static class UpdateCore
     {
+        /* Audit C3 caps: the real package is ~53 MB zipped / ~121 MB
+           unpacked (ffmpeg.exe dominates), so these leave generous
+           headroom while stopping a hostile/huge download or a
+           zip-bomb from filling the disk. */
+        public const long MaxDownloadBytes = 150L * 1024 * 1024;
+        public const long MaxUncompressedBytes = 400L * 1024 * 1024;
+        public const int MaxZipEntries = 100;
+        public const string JournalFileName = "update-journal.txt";
+
+        /* Overflow-safe (audit M26): parts are compared as digit
+           strings, so "99999999999.0" no longer wraps to 0. */
         public static int CompareVersions(string a, string b)
         {
             var pa = (a ?? "0").Split('.'); var pb = (b ?? "0").Split('.');
             for (int i = 0; i < Math.Max(pa.Length, pb.Length); i++) {
-                int va = 0, vb = 0;
-                // "1-beta" counts as 1, not 0 (m-17)
-                if (i < pa.Length) int.TryParse(LeadingDigits(pa[i]), out va);
-                if (i < pb.Length) int.TryParse(LeadingDigits(pb[i]), out vb);
-                if (va != vb) return va.CompareTo(vb);
+                string va = i < pa.Length
+                    ? LeadingDigits(pa[i]).TrimStart('0') : "";
+                string vb = i < pb.Length
+                    ? LeadingDigits(pb[i]).TrimStart('0') : "";
+                if (va.Length != vb.Length)
+                    return va.Length.CompareTo(vb.Length);
+                int c = string.CompareOrdinal(va, vb);
+                if (c != 0) return c;
             }
             return 0;
         }
@@ -1342,32 +1429,55 @@ namespace BanshkhaliJamaatStudio
             return Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out uri)
                 && uri.Scheme == Uri.UriSchemeHttps;
         }
+        /* The version ends up in file/folder names, so it must be a
+           plain dotted number — never a path (audit C3). */
+        public static bool IsValidVersion(string version)
+        {
+            return version != null && Regex.IsMatch(version.Trim(),
+                @"^\d+(\.\d+){1,3}$");
+        }
+        public static bool IsHexSha256(string sha)
+        {
+            return sha != null && Regex.IsMatch(sha.Trim(),
+                @"^[0-9a-fA-F]{64}$");
+        }
         public static UpdateManifest ParseManifest(string json)
         {
+            if (string.IsNullOrEmpty(json) || json.Trim().Length == 0)
+                throw new InvalidDataException("Update তথ্য ঠিক নেই।");
             var ser = new DataContractJsonSerializer(typeof(UpdateManifest));
             using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json))) {
                 var m = (UpdateManifest)ser.ReadObject(ms);
-                if (m == null || string.IsNullOrEmpty(m.version) || string.IsNullOrEmpty(m.zipUrl))
+                if (m == null)
                     throw new InvalidDataException("Update তথ্য ঠিক নেই।");
+                m.version = (m.version ?? "").Trim();
+                m.zipUrl = (m.zipUrl ?? "").Trim();
+                m.sha256 = (m.sha256 ?? "").Trim().ToLowerInvariant();
+                m.notes = (m.notes ?? "").Trim();
+                if (!IsValidVersion(m.version))
+                    throw new InvalidDataException(
+                        "Update তথ্যে সংস্করণ নম্বর ঠিক নেই — আপডেট বন্ধ করা হলো।");
                 if (!IsHttps(m.zipUrl))
                     throw new InvalidDataException(
                         "Update ফাইলের লিংক নিরাপদ (https) নয় — আপডেট বন্ধ করা হলো।");
-                if (string.IsNullOrEmpty(m.sha256)
-                    || m.sha256.Trim().Length != 64)
+                if (!IsHexSha256(m.sha256))
                     throw new InvalidDataException(
                         "Update তথ্যে ফাইল যাচাইয়ের কোড (SHA-256) ঠিক নেই।");
-                m.sha256 = m.sha256 ?? ""; m.notes = m.notes ?? "";
                 return m;
             }
         }
         /* Cache-busting: raw.githubusercontent/CDN and WinINet can serve a
            stale manifest, making update check wrongly say "latest"
            (seen on user PC v0.4.0 vs manifest v0.5.0). Unique query +
-           no-cache headers force a fresh copy every check. */
+           no-cache headers force a fresh copy every check.
+           Null/blank-safe (audit M24). */
         public static string CacheBustUrl(string url)
         {
+            if (string.IsNullOrEmpty(url) || url.Trim().Length == 0)
+                return "";
+            url = url.Trim();
             // signed URLs break if a query is appended (M-29)
-            string low = (url ?? "").ToLowerInvariant();
+            string low = url.ToLowerInvariant();
             if (low.Contains("x-amz-signature") || low.Contains("sig=")
                 || low.Contains("token=") || low.Contains("signature="))
                 return url;
@@ -1378,19 +1488,46 @@ namespace BanshkhaliJamaatStudio
         }
         public static void SetNoCacheHeaders(WebClient wc)
         {
+            if (wc == null) return;
             wc.Headers[HttpRequestHeader.UserAgent] =
                 "BanshkhaliJamaatMediaStudio/" + AppInfo.Version;
             wc.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store";
             wc.Headers[HttpRequestHeader.Pragma] = "no-cache";
         }
-        class TimedWebClient : WebClient
+        /* WebClient that refuses an https -> http redirect downgrade
+           (audit M17): the final response URI must still be https.
+           Settings uses this for the zip download too. */
+        public class UpdateWebClient : WebClient
         {
             public int TimeoutMs = 30000;
+            public string FinalUri = "";
             protected override WebRequest GetWebRequest(Uri address)
             {
                 var req = base.GetWebRequest(address);
-                if (req != null) req.Timeout = TimeoutMs;
+                if (req != null) {
+                    req.Timeout = TimeoutMs;
+                    var http = req as HttpWebRequest;
+                    if (http != null) http.ReadWriteTimeout = TimeoutMs;
+                }
                 return req;
+            }
+            protected override WebResponse GetWebResponse(WebRequest request)
+            { return CheckResponse(base.GetWebResponse(request)); }
+            // DownloadFileAsync goes through this overload
+            protected override WebResponse GetWebResponse(
+                WebRequest request, IAsyncResult result)
+            { return CheckResponse(base.GetWebResponse(request, result)); }
+            WebResponse CheckResponse(WebResponse resp)
+            {
+                if (resp != null && resp.ResponseUri != null) {
+                    FinalUri = resp.ResponseUri.ToString();
+                    if (resp.ResponseUri.Scheme != Uri.UriSchemeHttps) {
+                        try { resp.Close(); } catch { }
+                        throw new InvalidDataException(
+                            "Update লিংক অনিরাপদ (http) ঠিকানায় চলে গেছে — আপডেট বন্ধ করা হলো।");
+                    }
+                }
+                return resp;
             }
         }
         public static UpdateManifest FetchManifest(string url)
@@ -1399,10 +1536,21 @@ namespace BanshkhaliJamaatStudio
                 throw new InvalidDataException(
                     "Update সার্ভারের লিংক নিরাপদ (https) নয় — আপডেট বন্ধ করা হলো।");
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            using (var wc = new TimedWebClient()) {
+            using (var wc = new UpdateWebClient()) {
                 SetNoCacheHeaders(wc);
-                string json = wc.DownloadString(CacheBustUrl(url));
-                return ParseManifest(json);
+                // size-capped read: a manifest is a few KB, never MBs
+                using (var stream = wc.OpenRead(CacheBustUrl(url)))
+                using (var ms = new MemoryStream()) {
+                    var buf = new byte[8192];
+                    int n;
+                    while ((n = stream.Read(buf, 0, buf.Length)) > 0) {
+                        if (ms.Length + n > 256 * 1024)
+                            throw new InvalidDataException(
+                                "Update তথ্য অস্বাভাবিক বড় — আপডেট বন্ধ করা হলো।");
+                        ms.Write(buf, 0, n);
+                    }
+                    return ParseManifest(Encoding.UTF8.GetString(ms.ToArray()));
+                }
             }
         }
         public static string Sha256Hex(string path)
@@ -1417,13 +1565,21 @@ namespace BanshkhaliJamaatStudio
         }
         public static bool VerifySha256(string path, string expectedHex)
         {
-            if (string.IsNullOrEmpty(expectedHex)) return false;
+            if (!IsHexSha256(expectedHex)) return false;
             return string.Equals(Sha256Hex(path), expectedHex.Trim(),
                 StringComparison.OrdinalIgnoreCase);
         }
-        /* Extract update zip into staging; returns folder containing exe. */
+        /* Extract update zip into staging; returns folder containing exe.
+           Entry-count and total-uncompressed caps (audit C3); the
+           byte count is enforced while copying, not just from the
+           (spoofable) zip headers. */
         public static string ExtractUpdate(string zipPath, string stagingDir)
         {
+            if (string.IsNullOrEmpty(zipPath) || !File.Exists(zipPath))
+                throw new InvalidDataException("Update ফাইল পাওয়া যায়নি।");
+            if (new FileInfo(zipPath).Length > MaxDownloadBytes)
+                throw new InvalidDataException(
+                    "Update ফাইল অস্বাভাবিক বড় — আপডেট বন্ধ করা হলো।");
             if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true);
             Directory.CreateDirectory(stagingDir);
             // entry-by-entry with zip-slip validation (m-19): no entry
@@ -1431,7 +1587,12 @@ namespace BanshkhaliJamaatStudio
             string root = Path.GetFullPath(stagingDir)
                 .TrimEnd(Path.DirectorySeparatorChar)
                 + Path.DirectorySeparatorChar;
+            long total = 0;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using (var zip = ZipFile.OpenRead(zipPath)) {
+                if (zip.Entries.Count > MaxZipEntries)
+                    throw new InvalidDataException(
+                        "Update ফাইলে অস্বাভাবিক বেশি ফাইল আছে — আপডেট বন্ধ করা হলো।");
                 foreach (var entry in zip.Entries) {
                     if (string.IsNullOrEmpty(entry.Name)) continue;
                     string dest = Path.GetFullPath(
@@ -1440,8 +1601,26 @@ namespace BanshkhaliJamaatStudio
                             StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException(
                             "Update ফাইলে অনিরাপদ পথ পাওয়া গেছে — আপডেট বন্ধ করা হলো।");
+                    if (!seen.Add(dest))
+                        throw new InvalidDataException(
+                            "Update ফাইলে একই ফাইল দুইবার আছে — আপডেট বন্ধ করা হলো।");
+                    if (entry.Length > MaxUncompressedBytes - total)
+                        throw new InvalidDataException(
+                            "Update ফাইল খুললে অস্বাভাবিক বড় হয়ে যাবে — আপডেট বন্ধ করা হলো।");
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    entry.ExtractToFile(dest, true);
+                    using (var src = entry.Open())
+                    using (var dst = new FileStream(dest, FileMode.Create,
+                            FileAccess.Write, FileShare.None)) {
+                        var buf = new byte[81920];
+                        int n;
+                        while ((n = src.Read(buf, 0, buf.Length)) > 0) {
+                            total += n;
+                            if (total > MaxUncompressedBytes)
+                                throw new InvalidDataException(
+                                    "Update ফাইল খুললে অস্বাভাবিক বড় হয়ে যাবে — আপডেট বন্ধ করা হলো।");
+                            dst.Write(buf, 0, n);
+                        }
+                    }
                 }
             }
             foreach (string f in Directory.GetFiles(stagingDir, AppInfo.ExeName, SearchOption.AllDirectories))
@@ -1449,33 +1628,281 @@ namespace BanshkhaliJamaatStudio
             throw new InvalidDataException("Update ফাইলে software পাওয়া যায়নি");
         }
 
-        /* Safe update swap (v0.6.0 C-01): copy the new files to a
-           staging folder and verify every hash, back up ALL files that
-           will be replaced, then swap. Any failure rolls everything
-           back — the old exe is restored, added files are removed —
-           so a failed update can never brick the app. User data
-           (settings.ini, data\, backup-*) is never touched.
+        /* Whitelist of files an update may install (audit C3): the
+           app exe + its config, ffmpeg.exe, top-level .dll/.config,
+           and licence/readme .txt files. Everything else — user data
+           (settings.ini, settings.ini.bak, error-log.txt, data\),
+           scripts, nested folders — is rejected outright, so a
+           compromised package cannot overwrite user files. */
+        public static bool IsInstallableFile(string rel)
+        {
+            if (string.IsNullOrEmpty(rel)) return false;
+            rel = rel.Trim();
+            // top-level only: no folder part, no traversal, no ADS
+            if (rel.IndexOf('/') >= 0 || rel.IndexOf('\\') >= 0
+                    || rel.IndexOf(':') >= 0)
+                return false;
+            string name = rel;
+            if (name.Equals(AppInfo.ExeName, StringComparison.OrdinalIgnoreCase)
+                    || name.Equals(AppInfo.ExeName + ".config",
+                        StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ffmpeg.exe",
+                        StringComparison.OrdinalIgnoreCase))
+                return true;
+            string ext = Path.GetExtension(name).ToLowerInvariant();
+            if (ext == ".dll" || ext == ".config") return true;
+            if (ext == ".txt") {
+                string up = name.ToUpperInvariant();
+                return up.Contains("LICENSE") || up.Contains("LICENCE")
+                    || up.Contains("README") || up.Contains("OFL")
+                    || up.Contains("NOTICE") || up.Contains("COPYING")
+                    || up.Contains("FFMPEG-SOURCE");
+            }
+            return false;
+        }
+
+        // ---------- update journal (audit C2/M18) ----------
+        /* Written before the swap, removed on success/rollback. If
+           power/process dies mid-swap, the journal survives and the
+           next startup rolls back from the backup instead of
+           running a mixed install. */
+        class Journal
+        {
+            public string State = "";
+            public string BackupDir = "";
+            public readonly List<string> BackedUp = new List<string>();
+            public readonly List<string> Added = new List<string>();
+        }
+        public static string JournalPath(string baseDir)
+        { return Path.Combine(baseDir ?? "", JournalFileName); }
+        static void WriteJournal(string baseDir, string state,
+            string backupDir, List<string> backedUp, List<string> added)
+        {
+            var lines = new List<string> {
+                "state=" + state,
+                "backup=" + (backupDir ?? ""),
+                "started=" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+            };
+            foreach (string rel in backedUp) lines.Add("backedup=" + rel);
+            foreach (string rel in added) lines.Add("added=" + rel);
+            AtomicFile.WriteAllText(JournalPath(baseDir),
+                string.Join("\r\n", lines.ToArray()) + "\r\n");
+        }
+        static Journal ReadJournal(string baseDir)
+        {
+            string path = JournalPath(baseDir);
+            if (!File.Exists(path)) return null;
+            var j = new Journal();
+            foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) {
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string key = line.Substring(0, eq).Trim();
+                string val = line.Substring(eq + 1).Trim();
+                if (key == "state") j.State = val;
+                else if (key == "backup") j.BackupDir = val;
+                else if (key == "backedup" && val.Length > 0) j.BackedUp.Add(val);
+                else if (key == "added" && val.Length > 0) j.Added.Add(val);
+            }
+            return j;
+        }
+        static void DeleteJournal(string baseDir)
+        {
+            try {
+                string path = JournalPath(baseDir);
+                if (File.Exists(path)) File.Delete(path);
+            } catch { }
+        }
+        /* Startup check (Program.Main, before the form opens).
+           Returns a Bengali message to show, or null. On an
+           interrupted swap it attempts rollback from the journal's
+           backup; the backup and journal are deleted only after a
+           proven rollback — on any doubt both are kept and the user
+           is warned. Never throws. */
+        public static string CheckUpdateJournal(string baseDir)
+        {
+            try {
+                var j = ReadJournal(baseDir);
+                if (j == null) return null;
+                if (j.State == "complete" || j.State == "rolledback") {
+                    DeleteJournal(baseDir);
+                    return null;
+                }
+                // the backup must be a backup-* folder inside baseDir,
+                // and every listed file must be installable — a
+                // tampered journal must not delete/restore arbitrary
+                // paths
+                string baseFull = Path.GetFullPath(baseDir)
+                    .TrimEnd(Path.DirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                string backupFull = "";
+                bool backupOk = false;
+                try {
+                    backupFull = Path.GetFullPath(j.BackupDir);
+                    backupOk = backupFull.StartsWith(baseFull,
+                            StringComparison.OrdinalIgnoreCase)
+                        && Path.GetFileName(backupFull).StartsWith(
+                            "backup-", StringComparison.OrdinalIgnoreCase)
+                        && Directory.Exists(backupFull);
+                } catch { }
+                foreach (string rel in j.BackedUp)
+                    if (!IsInstallableFile(rel)) backupOk = false;
+                foreach (string rel in j.Added)
+                    if (!IsInstallableFile(rel)) backupOk = false;
+                if (!backupOk) {
+                    ErrorLog.Append(baseDir, "CheckUpdateJournal",
+                        new InvalidDataException(
+                            "Journal backup invalid: " + j.BackupDir));
+                    return "আগের আপডেট মাঝপথে থেমে গিয়েছিল এবং backup ফোল্ডারটি"
+                        + " ঠিকমতো পাওয়া যাচ্ছে না। কোনো ফাইল মোছা হয়নি —"
+                        + " সফটওয়্যারের ফোল্ডারে " + JournalFileName
+                        + " ফাইলটি আছে, সাহায্যের জন্য সেটি পাঠাবেন।";
+                }
+                var errors = RollbackFiles(baseDir, backupFull,
+                    j.BackedUp, j.Added);
+                if (errors.Count == 0) {
+                    WriteJournal(baseDir, "rolledback", backupFull,
+                        j.BackedUp, j.Added);
+                    DeleteJournal(baseDir);
+                    return "আগের আপডেট মাঝপথে থেমে গিয়েছিল — আগের সংস্করণ"
+                        + " ফিরিয়ে আনা হয়েছে। সফটওয়্যারটি বন্ধ করে আবার"
+                        + " চালু করুন। Backup ফোল্ডারটি রাখা আছে: "
+                        + backupFull;
+                }
+                ErrorLog.Append(baseDir, "CheckUpdateJournal",
+                    new InvalidDataException(
+                        "Rollback incomplete: "
+                        + string.Join(", ", errors.ToArray())));
+                return "আগের আপডেট মাঝপথে থেমে গিয়েছিল এবং আগের সংস্করণ"
+                    + " পুরোপুরি ফেরত আনা যায়নি। Backup ফোল্ডারটি মোছা"
+                    + " হয়নি: " + backupFull
+                    + " — সাহায্যের জন্য error-log.txt পাঠাবেন।";
+            } catch (Exception ex) {
+                ErrorLog.Append(baseDir, "CheckUpdateJournal", ex);
+                return "আগের আপডেটের অবস্থা যাচাই করা যায়নি — backup"
+                    + " ফোল্ডার মোছা হয়নি। সমস্যা হলে error-log.txt"
+                    + " পাঠাবেন।";
+            }
+        }
+        /* Shared rollback: remove added files, restore backed-up
+           files (exe last, via rename so a running exe survives).
+           Returns per-file errors; empty = fully rolled back. */
+        static List<string> RollbackFiles(string baseDir, string backupDir,
+            List<string> backedUp, List<string> added)
+        {
+            var errors = new List<string>();
+            string exePath = Path.Combine(baseDir, AppInfo.ExeName);
+            string oldExe = exePath + ".old";
+            foreach (string rel in added) {
+                try {
+                    string dest = Path.Combine(baseDir, rel);
+                    if (File.Exists(dest)) File.Delete(dest);
+                } catch (Exception e2) { errors.Add(rel + ": " + e2.Message); }
+            }
+            var ordered = new List<string>(backedUp);
+            ordered.Sort((a, b) => {
+                bool ae = a.Equals(AppInfo.ExeName,
+                    StringComparison.OrdinalIgnoreCase);
+                bool be = b.Equals(AppInfo.ExeName,
+                    StringComparison.OrdinalIgnoreCase);
+                return ae == be ? 0 : ae ? 1 : -1;
+            });
+            foreach (string rel in ordered) {
+                try {
+                    string dest = Path.Combine(baseDir, rel);
+                    string bak = Path.Combine(backupDir, rel);
+                    if (rel.Equals(AppInfo.ExeName,
+                            StringComparison.OrdinalIgnoreCase)) {
+                        if (File.Exists(oldExe)
+                                && (!File.Exists(bak) || VerifySha256(
+                                    oldExe, Sha256Hex(bak)))) {
+                            // .old is exactly the backed-up exe
+                            if (File.Exists(dest)) {
+                                string failed = dest + ".failed-"
+                                    + Guid.NewGuid().ToString("N")
+                                        .Substring(0, 8);
+                                File.Move(dest, failed);
+                                try { File.Move(oldExe, dest); }
+                                catch {
+                                    try { File.Move(failed, dest); }
+                                    catch { }
+                                    throw;
+                                }
+                                try { File.Delete(failed); } catch { }
+                            } else File.Move(oldExe, dest);
+                        } else if (File.Exists(bak)) {
+                            if (File.Exists(dest)) {
+                                string failed = dest + ".failed-"
+                                    + Guid.NewGuid().ToString("N")
+                                        .Substring(0, 8);
+                                File.Move(dest, failed);
+                                try { File.Copy(bak, dest, false); }
+                                catch {
+                                    try { File.Move(failed, dest); }
+                                    catch { }
+                                    throw;
+                                }
+                                try { File.Delete(failed); } catch { }
+                            } else File.Copy(bak, dest, false);
+                        } else throw new FileNotFoundException(
+                            "backup-এ ফাইল নেই", bak);
+                    } else {
+                        if (!File.Exists(bak))
+                            throw new FileNotFoundException(
+                                "backup-এ ফাইল নেই", bak);
+                        Directory.CreateDirectory(
+                            Path.GetDirectoryName(dest));
+                        File.Copy(bak, dest, true);
+                    }
+                } catch (Exception e2) { errors.Add(rel + ": " + e2.Message); }
+            }
+            // last resort: exe missing but .old present
+            try {
+                if (!File.Exists(exePath) && File.Exists(oldExe))
+                    File.Move(oldExe, exePath);
+            } catch (Exception e2) { errors.Add("exe: " + e2.Message); }
+            return errors;
+        }
+
+        /* Safe update swap (v0.6.0 C-01, audit C2/C3/M18): whitelist
+           first, staging copy + verify, back up ALL files that will
+           be replaced into a UNIQUE backup folder (a previous
+           backup is never overwritten), journal, then swap exe-last.
+           Any failure rolls everything back; a power cut mid-swap is
+           rolled back at next startup from the journal. User data
+           is never touched (not on the whitelist).
            beforeSwapFile (test hook) runs before each file is swapped. */
         public static void ApplyUpdate(string srcDir, string baseDir,
             string backupDir, Action<string> beforeSwapFile)
         {
-            if (!File.Exists(Path.Combine(srcDir, AppInfo.ExeName)))
+            if (string.IsNullOrEmpty(srcDir)
+                    || !File.Exists(Path.Combine(srcDir, AppInfo.ExeName)))
                 throw new InvalidDataException("Update ফাইলে software পাওয়া যায়নি");
+            srcDir = srcDir.TrimEnd(Path.DirectorySeparatorChar,
+                Path.AltDirectorySeparatorChar);
             var relFiles = new List<string>();
+            long totalBytes = 0;
             foreach (string f in Directory.GetFiles(srcDir, "*",
                 SearchOption.AllDirectories)) {
                 string rel = f.Substring(srcDir.Length)
                     .TrimStart(Path.DirectorySeparatorChar,
                         Path.AltDirectorySeparatorChar);
-                string top = rel.Split(Path.DirectorySeparatorChar,
+                string topSeg = rel.Split(Path.DirectorySeparatorChar,
                     Path.AltDirectorySeparatorChar)[0];
                 if (rel.Equals("settings.ini", StringComparison.OrdinalIgnoreCase)
-                    || top.Equals("data", StringComparison.OrdinalIgnoreCase)
-                    || top.StartsWith("backup-", StringComparison.OrdinalIgnoreCase))
-                    continue;
+                    || topSeg.Equals("data", StringComparison.OrdinalIgnoreCase)
+                    || topSeg.StartsWith("backup-", StringComparison.OrdinalIgnoreCase))
+                    continue; // user data in zip is ignored, never installed
+                if (!IsInstallableFile(rel))
+                    throw new InvalidDataException(
+                        "Update ফাইলে অনুমোদিত নয় এমন ফাইল আছে (" + rel
+                        + ") — আপডেট বন্ধ করা হলো, কোনো ফাইল বদলায়নি।");
+                totalBytes += new FileInfo(f).Length;
+                if (totalBytes > MaxUncompressedBytes)
+                    throw new InvalidDataException(
+                        "Update ফাইল অস্বাভাবিক বড় — আপডেট বন্ধ করা হলো।");
                 relFiles.Add(rel);
             }
-            if (relFiles.Count == 0)
+            if (relFiles.Count == 0 || relFiles.Count > MaxZipEntries)
                 throw new InvalidDataException("Update ফাইলে software পাওয়া যায়নি");
             // exe last, so a mid-swap failure leaves the old exe in place
             relFiles.Sort((a, b) => {
@@ -1484,6 +1911,13 @@ namespace BanshkhaliJamaatStudio
                 return ae == be ? string.Compare(a, b, StringComparison.OrdinalIgnoreCase)
                     : ae ? 1 : -1;
             });
+            // unique backup per attempt: never overwrite a previous one
+            if (string.IsNullOrEmpty(backupDir))
+                backupDir = Path.Combine(baseDir, "backup-v" + AppInfo.Version);
+            if (Directory.Exists(backupDir))
+                backupDir = backupDir + "-"
+                    + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-"
+                    + Guid.NewGuid().ToString("N").Substring(0, 8);
 
             string staging = Path.Combine(Path.GetTempPath(),
                 "bj-update-apply-" + Guid.NewGuid().ToString("N"));
@@ -1491,7 +1925,7 @@ namespace BanshkhaliJamaatStudio
             var added = new List<string>();     // did not exist before
             string exePath = Path.Combine(baseDir, AppInfo.ExeName);
             string oldExe = exePath + ".old";
-            bool exeMoved = false;
+            bool journalWritten = false;
             try {
                 // 1) staging copy + verify
                 foreach (string rel in relFiles) {
@@ -1513,7 +1947,11 @@ namespace BanshkhaliJamaatStudio
                         backedUp.Add(rel);
                     } else added.Add(rel);
                 }
-                // 3) swap
+                // 3) journal BEFORE the swap: a crash from here on is
+                //    rolled back at next startup
+                WriteJournal(baseDir, "swapping", backupDir, backedUp, added);
+                journalWritten = true;
+                // 4) swap
                 foreach (string rel in relFiles) {
                     if (beforeSwapFile != null) beforeSwapFile(rel);
                     string dest = Path.Combine(baseDir, rel);
@@ -1524,52 +1962,41 @@ namespace BanshkhaliJamaatStudio
                         // running exe cannot be overwritten, but can be renamed
                         if (File.Exists(oldExe)) File.Delete(oldExe);
                         File.Move(dest, oldExe);
-                        exeMoved = true;
                     }
                     File.Copy(Path.Combine(staging, rel), dest, true);
                 }
-                // 4) verify the installed exe matches the staged one
+                // 5) verify the installed exe matches the staged one
                 if (!File.Exists(exePath) || !VerifySha256(exePath,
                     Sha256Hex(Path.Combine(staging, AppInfo.ExeName))))
                     throw new InvalidDataException(
                         "নতুন software ঠিকমতো বসেনি।");
+                // success: mark complete first, then remove the
+                // journal — if removal fails, startup just cleans it
+                // up instead of rolling back a good update
+                WriteJournal(baseDir, "complete", backupDir, backedUp, added);
+                DeleteJournal(baseDir);
             } catch (Exception ex) {
                 // rollback: restore backups, remove added, restore exe
-                var errors = new List<string>();
-                foreach (string rel in added) {
+                var errors = journalWritten
+                    ? RollbackFiles(baseDir, backupDir, backedUp, added)
+                    : new List<string>();
+                if (journalWritten && errors.Count == 0) {
                     try {
-                        string dest = Path.Combine(baseDir, rel);
-                        if (File.Exists(dest)) File.Delete(dest);
-                    } catch (Exception e2) { errors.Add(rel + ": " + e2.Message); }
+                        WriteJournal(baseDir, "rolledback", backupDir,
+                            backedUp, added);
+                        DeleteJournal(baseDir);
+                    } catch { }
                 }
-                foreach (string rel in backedUp) {
-                    try {
-                        string dest = Path.Combine(baseDir, rel);
-                        if (rel.Equals(AppInfo.ExeName,
-                            StringComparison.OrdinalIgnoreCase)) {
-                            if (File.Exists(dest)) File.Delete(dest);
-                            if (exeMoved && File.Exists(oldExe))
-                                File.Move(oldExe, dest);
-                            else File.Copy(Path.Combine(backupDir, rel), dest, true);
-                        } else {
-                            Directory.CreateDirectory(
-                                Path.GetDirectoryName(dest));
-                            File.Copy(Path.Combine(backupDir, rel), dest, true);
-                        }
-                    } catch (Exception e2) { errors.Add(rel + ": " + e2.Message); }
-                }
-                // last-resort exe restore if it was moved but not in backups
-                try {
-                    if (!File.Exists(exePath) && File.Exists(oldExe))
-                        File.Move(oldExe, exePath);
-                } catch (Exception e2) { errors.Add("exe: " + e2.Message); }
+                // rollback incomplete: journal + backup stay, so the
+                // next startup retries instead of running mixed files
                 string msg = "আপডেট হয়নি (" + ex.Message + ")। "
-                    + (File.Exists(exePath)
+                    + (errors.Count == 0 && File.Exists(exePath)
                         ? "আগের সংস্করণই ঠিকমতো চলবে।"
                         : "আগের সংস্করণ backup ফোল্ডারে আছে: " + backupDir);
                 if (errors.Count > 0)
                     msg += " কিছু ফাইল ফেরত আনা যায়নি: "
-                        + string.Join(", ", errors.ToArray());
+                        + string.Join(", ", errors.ToArray())
+                        + " — সফটওয়্যার আবার চালু করলে ফেরত আনার চেষ্টা হবে।";
                 throw new InvalidDataException(msg, ex);
             } finally {
                 try { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
@@ -1579,18 +2006,35 @@ namespace BanshkhaliJamaatStudio
 
         /* After a successful update + restart, old .old exe and all
            but the newest backup-v* folder are clutter (m-18). The
-           newest backup is kept for manual rescue. Never throws. */
+           newest backup is always kept for manual rescue, a
+           journal-referenced backup and the .old exe are kept while
+           a journal exists, and nothing is deleted while an update
+           is running (audit M18). Never throws. */
         public static int CleanupOldBackups(string baseDir)
         {
             int removed = 0;
             try {
-                string oldExe = Path.Combine(baseDir, AppInfo.ExeName + ".old");
-                if (File.Exists(oldExe)) { File.Delete(oldExe); removed++; }
+                if (UpdateGuard.IsRunning) return 0;
+                Journal journal = null;
+                try { journal = ReadJournal(baseDir); } catch { }
+                string journalBackup = journal == null ? ""
+                    : Path.GetFileName((journal.BackupDir ?? "")
+                        .TrimEnd(Path.DirectorySeparatorChar,
+                            Path.AltDirectorySeparatorChar));
+                if (journal == null) {
+                    string oldExe = Path.Combine(baseDir,
+                        AppInfo.ExeName + ".old");
+                    if (File.Exists(oldExe)) { File.Delete(oldExe); removed++; }
+                }
                 var backups = new List<string>(
                     Directory.GetDirectories(baseDir, "backup-v*"));
                 backups.Sort((a, b) => Directory.GetLastWriteTime(b)
                     .CompareTo(Directory.GetLastWriteTime(a)));
                 for (int i = 1; i < backups.Count; i++) {
+                    if (journalBackup.Length > 0 && string.Equals(
+                            Path.GetFileName(backups[i]), journalBackup,
+                            StringComparison.OrdinalIgnoreCase))
+                        continue; // journal-related: never delete
                     try { Directory.Delete(backups[i], true); removed++; }
                     catch { }
                 }

@@ -145,3 +145,8 @@ User test steps:
       C# GDI+ renderer is Windows-only, no libgdiplus on Linux)
 - [ ] User PC (Phase 5): WMP overlay compositing, EXIF photo, rotated
       phone clip direction, preview seek/end, DPI scaling, notice PDF
+
+## v0.9.1 audit-fix phase 1+2
+- [x] Harness 251/251 PASS (adversarial: manifest traversal/non-hex sha rejected, install whitelist, force-add/rename wrong-person impossible, deleted speakers stay deleted, overlap/end-beyond block export, ticker tiled/no geq, loudnorm+limiter+superfast+bt709)
+- [x] Build 0 warnings, exe+ffmpeg PE32 x86
+- [x] Real export video-wide-news ticker+flip 14.0s 1920x1080 bt709, wall 21.6s on VM (0.65x realtime; audit v0.9.0 wide 0.48x), loudness -14.56 LUFS, ticker non-blank frame t=12s

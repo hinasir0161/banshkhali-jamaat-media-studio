@@ -6,6 +6,14 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.9.1 (Audit-fix Phase 1+2 — safety/correctness + weak-PC speed):
+export/update races locked, manifest path-traversal blocked, title/speaker
+wrong-person paths closed (force-add/rename/deleted-speaker/overlap),
+GDI+ speaker-photo thread safety, press backdrop geometry, ticker blank
+loop fixed, geq shine removed, timed layers window-trimmed, superfast
+default preset, loudnorm on main segment + limiter. Designs otherwise
+unchanged; old projects open.
+
 Version 0.9.0 (Blueprint Phase 4 — remaining Major/Minor glitches from
 the code-review audit fixed; designs/timing unchanged): preview overlay
 above WMP while playing + fill/fit/rotation/mute/volume/trim reflected,

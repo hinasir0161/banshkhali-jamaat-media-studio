@@ -43,6 +43,18 @@ namespace BanshkhaliJamaatStudio
                 }
             } catch { }
         }
+        /* If launching the updated exe fails after the mutex was
+           released, take it back so this copy stays the only one. */
+        internal static void ReacquireSingleInstance()
+        {
+            try {
+                if (_instanceMutex == null) {
+                    _instanceMutex = new Mutex(false,
+                        SingleInstance.MutexName);
+                    _instanceMutex.WaitOne(0);
+                }
+            } catch { }
+        }
 
         [STAThread]
         static void Main()
@@ -64,6 +76,17 @@ namespace BanshkhaliJamaatStudio
                     MessageBoxIcon.Information);
                 return;
             }
+            /* Audit C2/M18: an update interrupted mid-swap left a
+               journal — roll back from its backup before anything
+               (ffmpeg, settings) is used, and tell the user. */
+            string journalMessage = null;
+            try { journalMessage = UpdateCore.CheckUpdateJournal(BaseDir); }
+            catch (Exception ex) {
+                ErrorLog.Append(BaseDir, "CheckUpdateJournal", ex);
+            }
+            if (!string.IsNullOrEmpty(journalMessage))
+                MessageBox.Show(journalMessage, "আপডেট",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetUnhandledExceptionMode(
@@ -143,6 +166,10 @@ namespace BanshkhaliJamaatStudio
         ExportSession _exportSession;
         bool _onSettings;
         bool _updateBusy;
+        /* Set only by the update-restart path: FormClosing then
+           exits silently (no ConfirmLeave prompt that could be
+           cancelled into two running instances — audit C2). */
+        bool _restartingAfterUpdate;
         readonly System.Collections.Generic.List<Control> _exportLockedControls =
             new System.Collections.Generic.List<Control>();
         System.Collections.Generic.Dictionary<string, TextBox> _settingsBoxes;
@@ -168,6 +195,12 @@ namespace BanshkhaliJamaatStudio
             KeyPreview = true;
             KeyDown += (sender, e) => {
                 if (!e.Control || _type == null) return;
+                if (_updateBusy || UpdateGuard.IsRunning) {
+                    e.SuppressKeyPress = true;
+                    MessageBox.Show("আপডেট চলছে — আপডেট শেষ না হওয়া পর্যন্ত"
+                        + " অন্য কাজ করা যাবে না।");
+                    return;
+                }
                 if (e.KeyCode == Keys.S) {
                     e.SuppressKeyPress = true;
                     SaveProject();
@@ -187,6 +220,14 @@ namespace BanshkhaliJamaatStudio
             ShowHome();
             StartStartupHousekeeping();
             FormClosing += (sender, e) => {
+                if (_restartingAfterUpdate) return; // update restart
+                if (_updateBusy || UpdateGuard.IsRunning) {
+                    e.Cancel = true;
+                    MessageBox.Show("আপডেট চলছে। মাঝপথে বন্ধ করলে"
+                        + " সফটওয়্যার নষ্ট হতে পারে — আপডেট শেষ হলে"
+                        + " সফটওয়্যার নিজে থেকেই আবার চালু হবে।");
+                    return;
+                }
                 if (ExportGuard.IsRunning) {
                     e.Cancel = true;
                     MessageBox.Show("ভিডিও এক্সপোর্ট চলছে। আগে এক্সপোর্ট শেষ হতে দিন "
@@ -200,17 +241,49 @@ namespace BanshkhaliJamaatStudio
                 MessageBox.Show(recovery, "তথ্য ফিরিয়ে আনা হয়েছে");
         }
 
-        /* Navigation/design/org switch is locked while an export runs
-           (v0.6.0 C-02) — shared state can never be corrupted. */
+        /* Navigation/design/org switch is locked while an export OR
+           an update runs (v0.6.0 C-02, audit C2) — shared state and
+           the install folder can never be corrupted mid-swap. Every
+           navigation entry point (home, maker, settings, org
+           switch) must consult this / UpdateGuard.IsRunning. */
         bool BlockedByExport()
         {
+            if (_updateBusy || UpdateGuard.IsRunning) {
+                MessageBox.Show("আপডেট চলছে — আপডেট শেষ না হওয়া পর্যন্ত"
+                    + " অন্য কাজ করা যাবে না।");
+                return true;
+            }
             if (!ExportGuard.IsRunning) return false;
             MessageBox.Show("ভিডিও এক্সপোর্ট চলছে। এক্সপোর্ট শেষ হলে বা বাতিল করলে "
                 + "আবার অন্য কাজ করা যাবে।");
             return true;
         }
+        /* Hard UI lock for the whole update (check/download/swap):
+           nav (incl. org combo) and every content control disabled,
+           so export/navigation cannot even be started. Settings
+           drives this via SetUpdateBusy; export cannot be running
+           at the same time, so the shared lock list is safe. */
+        void SetUpdateLock(bool locked)
+        {
+            if (_nav != null) _nav.Enabled = !locked;
+            if (locked) {
+                _exportLockedControls.Clear();
+                if (_content != null)
+                    LockControlsRecursive(_content, null);
+            } else {
+                // an export that somehow started owns the lock now;
+                // its finish path unlocks (never unlock under it)
+                if (ExportGuard.IsRunning) return;
+                foreach (var c in _exportLockedControls)
+                    try { c.Enabled = true; } catch { }
+                _exportLockedControls.Clear();
+            }
+        }
         void SetExportLock(bool locked, Control keepEnabled)
         {
+            // never unlock the UI under a running update (audit C2)
+            if (!locked && (_updateBusy || UpdateGuard.IsRunning))
+                return;
             if (_nav != null) _nav.Enabled = !locked;
             if (locked) {
                 _exportLockedControls.Clear();
@@ -235,6 +308,7 @@ namespace BanshkhaliJamaatStudio
         {
             foreach (Control c in parent.Controls) {
                 if (c == keepEnabled) continue;
+                if (c is Label) continue; // status text stays readable
                 if (c.HasChildren) LockControlsRecursive(c, keepEnabled);
                 else if (c.Enabled) {
                     c.Enabled = false;
@@ -263,18 +337,16 @@ namespace BanshkhaliJamaatStudio
                     IniFile.Get(_settings, "LastUpdateCheck", ""),
                     System.Globalization.CultureInfo.InvariantCulture,
                     System.Globalization.DateTimeStyles.RoundtripKind,
-                    out last)
-                && DateTime.UtcNow - last.ToUniversalTime()
-                    < TimeSpan.FromHours(24))
-                checkDue = false;
-            if (checkDue) {
-                // stamp first so a declined/failed check still
-                // counts towards the 24h throttle
-                _settings["LastUpdateCheck"] =
-                    DateTime.UtcNow.ToString("o",
-                        System.Globalization.CultureInfo.InvariantCulture);
-                try { IniFile.Save(SettingsPath, _settings); } catch { }
+                    out last)) {
+                TimeSpan age = DateTime.UtcNow - last.ToUniversalTime();
+                // audit M17: a future-dated stamp (clock skew) must
+                // not suppress checks forever
+                if (age >= TimeSpan.Zero && age < TimeSpan.FromHours(24))
+                    checkDue = false;
             }
+            // audit M17: the stamp is written only after a successful
+            // fetch (below, on the UI thread) — being offline at
+            // launch no longer suppresses checks for 24h
             _startupUpdateChecking = checkDue;
             var thread = new Thread(() => {
                 try { UpdateCore.CleanupOldBackups(_baseDir); }
@@ -290,7 +362,13 @@ namespace BanshkhaliJamaatStudio
                         manifest.version, AppInfo.Version) > 0;
                     UiInvoke(() => {
                         _startupUpdateChecking = false;
-                        if (!newer || IsDisposed || _updateBusy) return;
+                        _settings["LastUpdateCheck"] =
+                            DateTime.UtcNow.ToString("o",
+                                System.Globalization.CultureInfo.InvariantCulture);
+                        try { IniFile.Save(SettingsPath, _settings); }
+                        catch { }
+                        if (!newer || IsDisposed || _updateBusy
+                                || UpdateGuard.IsRunning) return;
                         if (ExportGuard.IsRunning) {
                             // never prompt mid-export; clear the stamp
                             // so the next launch checks again
@@ -498,7 +576,8 @@ namespace BanshkhaliJamaatStudio
             _orgCombo.SelectedIndex = _org;
             _orgCombo.SelectedIndexChanged += (s, e) => {
                 if (_suppressOrgHandler) return; // M-10: Maker-driven
-                if (ExportGuard.IsRunning) {
+                if (ExportGuard.IsRunning || _updateBusy
+                        || UpdateGuard.IsRunning) {
                     // nav is disabled during export; defence in depth
                     // (suppress so the revert does not re-enter here)
                     _suppressOrgHandler = true;

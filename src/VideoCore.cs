@@ -27,17 +27,34 @@ namespace BanshkhaliJamaatStudio
         public double EffectiveDuration
         {
             get {
-                double end = TrimEnd > TrimStart + 0.05 ? TrimEnd : Duration;
-                if (Duration > 0 && end > Duration) end = Duration;
-                return Math.Max(0, end - TrimStart);
+                // defensive even before Normalize(): a hand-edited
+                // project must never yield NaN/Infinity (M25)
+                double dur = FiniteOr(Duration, 0), ts = FiniteOr(TrimStart, 0),
+                       te = FiniteOr(TrimEnd, 0);
+                double end = te > ts + 0.05 ? te : dur;
+                if (dur > 0 && end > dur) end = dur;
+                return Math.Max(0, end - ts);
             }
+        }
+        internal static bool IsFinite(double v)
+        { return !double.IsNaN(v) && !double.IsInfinity(v); }
+        internal static double FiniteOr(double v, double fallback)
+        { return IsFinite(v) ? v : fallback; }
+        /* Finite clamp: NaN/Infinity -> fallback, else into [min,max]. */
+        internal static double ClampFinite(double v, double fallback,
+            double min, double max)
+        {
+            if (!IsFinite(v)) return fallback;
+            return Math.Max(min, Math.Min(max, v));
         }
         public void Normalize()
         {
             Path = Path ?? "";
-            if (double.IsNaN(Duration) || Duration < 0) Duration = 0;
-            if (double.IsNaN(TrimStart) || TrimStart < 0) TrimStart = 0;
-            if (double.IsNaN(TrimEnd) || TrimEnd < 0) TrimEnd = 0;
+            // caps are generous sanity bounds (24h) so a corrupt or
+            // future-version value cannot emit absurd -t/-ss arguments
+            Duration = ClampFinite(Duration, 0, 0, 86400);
+            TrimStart = ClampFinite(TrimStart, 0, 0, 86400);
+            TrimEnd = ClampFinite(TrimEnd, 0, 0, 86400);
             if (Rotate != 90 && Rotate != 180 && Rotate != 270) Rotate = 0;
         }
         public ClipItem Clone()
@@ -64,8 +81,9 @@ namespace BanshkhaliJamaatStudio
         public void Normalize()
         {
             Name = Name ?? ""; Title = Title ?? ""; PhotoPath = PhotoPath ?? "";
-            if (double.IsNaN(Start) || Start < 0) Start = 0;
-            if (double.IsNaN(Duration) || Duration <= 0) Duration = 6;
+            Start = ClipItem.ClampFinite(Start, 0, 0, 86400);
+            Duration = ClipItem.IsFinite(Duration) && Duration > 0
+                ? Math.Min(Duration, 3600) : 6;
         }
         public SpeakerEntry Clone()
         {
@@ -88,7 +106,51 @@ namespace BanshkhaliJamaatStudio
         public static void SortByTime(List<SpeakerEntry> list)
         {
             if (list == null) return;
-            list.Sort((a, b) => a.Start.CompareTo(b.Start));
+            // null-safe (M25): nulls first; NaN Start sorts before
+            // numbers via Double.CompareTo and never throws
+            list.Sort((a, b) => {
+                if (a == null) return b == null ? 0 : -1;
+                if (b == null) return 1;
+                int c = a.Start.CompareTo(b.Start);
+                return c != 0 ? c : a.End.CompareTo(b.End);
+            });
+        }
+        /* Shared message texts: the live UI warning (Validate below)
+           and the export-blocking errors (VideoExportPlan.Validate)
+           must say exactly the same thing (C6). */
+        internal static string NonFiniteMessage(SpeakerEntry s)
+        {
+            return "সতর্কবার্তা: \"" + (s.Name ?? "").Trim()
+                + "\"-এর নামের সময়ের মান ঠিক নেই (ভুল/অসীম সংখ্যা) — "
+                + "শুরু ও দৈর্ঘ্যের সময় আবার বসান।";
+        }
+        internal static string StartAfterEndMessage(SpeakerEntry s)
+        {
+            return "সতর্কবার্তা: \"" + s.Name.Trim()
+                + "\"-এর নাম ভিডিও শেষ হওয়ার পরে বসানো হয়েছে — "
+                + "এই নাম কখনোই দেখা যাবে না। শুরুর সময় কমান।";
+        }
+        internal static string EndAfterEndMessage(SpeakerEntry s)
+        {
+            return "সতর্কবার্তা: \"" + s.Name.Trim()
+                + "\"-এর নাম ভিডিও শেষ হওয়ার পরেও থেকে যাচ্ছে — "
+                + "নামের শেষ অংশ দেখা যাবে না। শুরুর সময় বা দৈর্ঘ্য কমান।";
+        }
+        internal static string OverlapMessage(SpeakerEntry a, SpeakerEntry b)
+        {
+            return "সতর্কবার্তা: \"" + a.Name.Trim() + "\" আর \""
+                + b.Name.Trim() + "\"-এর নাম একসঙ্গে উঠছে। আগের নাম "
+                + "যাওয়ার অন্তত ০.৩ সেকেন্ড পর পরের নাম বসান (শুরু সময় বদলান)।";
+        }
+        /* Named speakers only, sorted by start — the set that renders. */
+        internal static List<SpeakerEntry> NamedSorted(List<SpeakerEntry> list)
+        {
+            var named = new List<SpeakerEntry>();
+            if (list != null)
+                foreach (var s in list)
+                    if (s != null && (s.Name ?? "").Trim().Length > 0) named.Add(s);
+            SortByTime(named);
+            return named;
         }
         /* Bengali warning for overlapping cues / too-long name, or null.
            Previous name must be gone at least 0.3s before the next. */
@@ -100,28 +162,27 @@ namespace BanshkhaliJamaatStudio
             double mainDuration)
         {
             if (list == null) return null;
-            var named = new List<SpeakerEntry>();
-            foreach (var s in list)
-                if (s != null && (s.Name ?? "").Trim().Length > 0) named.Add(s);
-            SortByTime(named);
+            var named = NamedSorted(list);
+            foreach (var s in named)
+                if (!ClipItem.IsFinite(s.Start) || !ClipItem.IsFinite(s.Duration))
+                    return NonFiniteMessage(s);
             foreach (var s in named)
                 if (s.Duration > 10)
                     return "সতর্কবার্তা: \"" + s.Name.Trim() + "\"-এর নাম "
                         + BengaliDate.Digits(s.Duration.ToString("0.#"))
                         + " সেকেন্ড থাকছে — নাম ১০ সেকেন্ডের বেশি থাকা ঠিক নয়, "
                         + "সাধারণত ৬ সেকেন্ডই যথেষ্ট।";
-            if (mainDuration > 0)
-                foreach (var s in named)
+            if (mainDuration > 0 && ClipItem.IsFinite(mainDuration))
+                foreach (var s in named) {
                     if (s.Start >= mainDuration)
-                        return "সতর্কবার্তা: \"" + s.Name.Trim()
-                            + "\"-এর নাম ভিডিও শেষ হওয়ার পরে বসানো হয়েছে — "
-                            + "এই নাম কখনোই দেখা যাবে না। শুরুর সময় কমান।";
+                        return StartAfterEndMessage(s);
+                    if (s.End > mainDuration + 0.01)
+                        return EndAfterEndMessage(s);
+                }
             for (int i = 1; i < named.Count; i++) {
                 double gap = named[i].Start - named[i - 1].End;
                 if (gap < 0.3)
-                    return "সতর্কবার্তা: \"" + named[i - 1].Name.Trim() + "\" আর \""
-                        + named[i].Name.Trim() + "\"-এর নাম একসঙ্গে উঠছে। আগের নাম "
-                        + "যাওয়ার অন্তত ০.৩ সেকেন্ড পর পরের নাম বসান (শুরু সময় বদলান)।";
+                    return OverlapMessage(named[i - 1], named[i]);
             }
             return null;
         }
@@ -131,8 +192,9 @@ namespace BanshkhaliJamaatStudio
             var s = new SpeakerEntry {
                 Name = name ?? "", Title = title ?? "",
                 PhotoPath = photoPath ?? "",
-                Start = start < 0 || double.IsNaN(start) ? 1 : start,
-                Duration = duration <= 0 || double.IsNaN(duration) ? 6 : duration };
+                Start = start < 0 || !ClipItem.IsFinite(start) ? 1 : start,
+                Duration = duration <= 0 || !ClipItem.IsFinite(duration)
+                    ? 6 : duration };
             s.Normalize();
             return s;
         }
@@ -156,7 +218,7 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public double LowerDur = 6;     // legacy single-speaker
         // v0.7.0 timing options (missing in old projects = defaults below)
         [DataMember] public bool TickerOn = false;       // default OFF
-        [DataMember] public bool LogoShine = false;      // default OFF (30s cycle)
+        [DataMember] public bool LogoShine = false;      // default OFF; now flip-only (geq shine removed), 30s cycle
         [DataMember] public bool PersistentStrap = false;// headline whole video, opt-in
         [DataMember] public int IntroSetting = 0;   // 0 design default, 1 on, 2 off
         [DataMember] public int OutroSetting = 0;   // 0 design default, 1 on, 2 off
@@ -164,29 +226,45 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public double LocatorDur = 4.5;
         public void Normalize()
         {
-            if (double.IsNaN(Volume)) Volume = 1.0;
-            Volume = Math.Max(0, Math.Min(1.5, Volume));
+            // every double finite-clamped (M25): Infinity previously
+            // survived TitleDur/HeadlineDur and reached ffmpeg as -t inf
+            Volume = ClipItem.ClampFinite(Volume, 1.0, 0, 1.5);
             if (LogoPos < 0 || LogoPos > 1) LogoPos = 0;
             if (LogoSize < 0 || LogoSize > 2) LogoSize = 1;
             if (Quality < 0 || Quality > 2) Quality = 0;
-            if (double.IsNaN(TitleDur) || TitleDur < 0) TitleDur = 3;
-            if (double.IsNaN(OutroDur) || OutroDur < 0) OutroDur = 3.5;
-            if (double.IsNaN(LowerStart) || LowerStart < 0) LowerStart = 1;
-            if (double.IsNaN(LowerDur) || LowerDur <= 0) LowerDur = 6;
+            TitleDur = ClipItem.IsFinite(TitleDur) && TitleDur >= 0
+                ? Math.Min(TitleDur, 120) : 3;
+            OutroDur = ClipItem.IsFinite(OutroDur) && OutroDur >= 0
+                ? Math.Min(OutroDur, 120) : 3.5;
+            LowerStart = ClipItem.IsFinite(LowerStart) && LowerStart >= 0
+                ? Math.Min(LowerStart, 86400) : 1;
+            LowerDur = ClipItem.IsFinite(LowerDur) && LowerDur > 0
+                ? Math.Min(LowerDur, 3600) : 6;
             if (IntroSetting < 0 || IntroSetting > 2) IntroSetting = 0;
             if (OutroSetting < 0 || OutroSetting > 2) OutroSetting = 0;
             // 0 = member missing in an old/partial file -> blueprint default
-            if (double.IsNaN(HeadlineDur) || HeadlineDur <= 0) HeadlineDur = 5.5;
-            if (double.IsNaN(LocatorDur) || LocatorDur <= 0) LocatorDur = 4.5;
+            HeadlineDur = ClipItem.IsFinite(HeadlineDur) && HeadlineDur > 0
+                ? Math.Min(HeadlineDur, 600) : 5.5;
+            LocatorDur = ClipItem.IsFinite(LocatorDur) && LocatorDur > 0
+                ? Math.Min(LocatorDur, 600) : 4.5;
+        }
+        /* True when any timing/volume value is NaN/Infinity — export
+           blocks on this instead of silently normalising (C6/M25). */
+        public bool HasNonFinite()
+        {
+            return !ClipItem.IsFinite(Volume) || !ClipItem.IsFinite(TitleDur)
+                || !ClipItem.IsFinite(OutroDur) || !ClipItem.IsFinite(LowerStart)
+                || !ClipItem.IsFinite(LowerDur) || !ClipItem.IsFinite(HeadlineDur)
+                || !ClipItem.IsFinite(LocatorDur);
         }
         public bool EffectiveIntro(VideoSpec spec)
         {
-            if (TitleDur <= 0.1) return false;
+            if (!ClipItem.IsFinite(TitleDur) || TitleDur <= 0.1) return false;
             return IntroSetting == 1 || (IntroSetting == 0 && spec != null && spec.TitleOutro);
         }
         public bool EffectiveOutro(VideoSpec spec)
         {
-            if (OutroDur <= 0.1) return false;
+            if (!ClipItem.IsFinite(OutroDur) || OutroDur <= 0.1) return false;
             return OutroSetting == 1 || (OutroSetting == 0 && spec != null && spec.TitleOutro);
         }
     }
@@ -389,10 +467,22 @@ namespace BanshkhaliJamaatStudio
         public VideoOptionsData Opt = new VideoOptionsData();
         public string OutputPath;
         public double MainDuration
-        { get { double t = 0; foreach (var c in Clips) t += c.EffectiveDuration; return t; } }
-        /* Export-blocking problems in Bengali (M-24): unknown
-           duration, impossible trim, speaker after the end. Empty
-           list = safe to export. */
+        {
+            get {
+                double t = 0;
+                if (Clips != null)
+                    foreach (var c in Clips)
+                        if (c != null) t += c.EffectiveDuration;
+                return ClipItem.FiniteOr(t, 0);
+            }
+        }
+        /* Export-BLOCKING problems in Bengali (M-24 + C6): unknown
+           duration, impossible trim, any non-finite clip/option/
+           speaker value, overlapping speakers (gap < 0.3s — the
+           later bar would silently cover the earlier name), and a
+           speaker ending after the footage. These are errors, not
+           click-through warnings; only ">10s name" stays a warning
+           (SpeakerTiming.Validate). Empty list = safe to export. */
         public List<string> Validate()
         {
             var errors = new List<string>();
@@ -407,7 +497,12 @@ namespace BanshkhaliJamaatStudio
                     errors.Add(n + " নম্বর ক্লিপটি ঠিক নেই।");
                     continue;
                 }
-                if (c.Duration <= 0)
+                if (!ClipItem.IsFinite(c.Duration)
+                    || !ClipItem.IsFinite(c.TrimStart)
+                    || !ClipItem.IsFinite(c.TrimEnd))
+                    errors.Add(n + " নম্বর ক্লিপের সময়ের মান ঠিক নেই "
+                        + "(ভুল/অসীম সংখ্যা) — ক্লিপটি বাদ দিয়ে আবার যোগ করুন।");
+                else if (c.Duration <= 0)
                     errors.Add(n + " নম্বর ক্লিপের দৈর্ঘ্য জানা যায়নি "
                         + "(probe হয়নি বা ফাইলটি পড়া যায়নি) — ক্লিপটি বাদ "
                         + "দিয়ে আবার যোগ করুন।");
@@ -418,11 +513,30 @@ namespace BanshkhaliJamaatStudio
                     errors.Add(n + " নম্বর ক্লিপের trim শেষের সময় শুরুর "
                         + "সময়ের পরে হতে হবে (অথবা 0 = শেষ পর্যন্ত)।");
             }
-            string speakerWarning = SpeakerTiming.Validate(
-                Speakers, MainDuration);
-            if (speakerWarning != null
-                && speakerWarning.Contains("কখনোই দেখা যাবে না"))
-                errors.Add(speakerWarning);
+            if (Opt == null || Opt.HasNonFinite())
+                errors.Add("ভিডিও অপশনের একটি মান ঠিক নেই (ভুল/অসীম সংখ্যা) — "
+                    + "অপশনগুলো আবার সেট করে চেষ্টা করুন।");
+            double main = MainDuration;
+            var named = SpeakerTiming.NamedSorted(Speakers);
+            foreach (var s in named) {
+                if (!ClipItem.IsFinite(s.Start)
+                    || !ClipItem.IsFinite(s.Duration)) {
+                    errors.Add(SpeakerTiming.NonFiniteMessage(s));
+                    continue;
+                }
+                if (main > 0 && s.Start >= main)
+                    errors.Add(SpeakerTiming.StartAfterEndMessage(s));
+                else if (main > 0 && s.End > main + 0.01)
+                    errors.Add(SpeakerTiming.EndAfterEndMessage(s));
+            }
+            for (int i = 1; i < named.Count; i++) {
+                var a = named[i - 1]; var b = named[i];
+                if (!ClipItem.IsFinite(a.Start) || !ClipItem.IsFinite(a.Duration)
+                    || !ClipItem.IsFinite(b.Start)
+                    || !ClipItem.IsFinite(b.Duration)) continue;
+                if (b.Start - a.End < 0.3)
+                    errors.Add(SpeakerTiming.OverlapMessage(a, b));
+            }
             return errors;
         }
         public double TotalDuration
@@ -430,9 +544,11 @@ namespace BanshkhaliJamaatStudio
             get {
                 var spec = VideoDesigns.Spec(DesignId);
                 double t = MainDuration;
-                if (Opt.EffectiveIntro(spec)) t += Math.Max(0, Opt.TitleDur);
-                if (Opt.EffectiveOutro(spec)) t += Math.Max(0, Opt.OutroDur);
-                return t;
+                if (Opt != null && Opt.EffectiveIntro(spec))
+                    t += Math.Max(0, ClipItem.FiniteOr(Opt.TitleDur, 0));
+                if (Opt != null && Opt.EffectiveOutro(spec))
+                    t += Math.Max(0, ClipItem.FiniteOr(Opt.OutroDur, 0));
+                return ClipItem.FiniteOr(t, MainDuration);
             }
         }
     }
@@ -447,34 +563,57 @@ namespace BanshkhaliJamaatStudio
         static string Clamp01(string x) { return "min(max(" + x + "\\,0)\\,1)"; }
 
         /* Logo bug: smooth build-in (scale 0.6->1 ease-out, 0.8s) then
-           STATIC for the whole video. Optional shine+flip (toggle,
-           default off) runs at most once per 30s cycle: shine sweep
-           27.5-28.6s, smooth flip 28.4-29.3s (scale-x = |cos(pi*u)|).
-           The exact logo artwork is only transformed, never redrawn. */
-        public static string LogoScaleFilter(bool animation, bool shineFlip)
+           STATIC for the whole video. Optional flip (toggle, default
+           off; the old geq shine sweep is REMOVED — per-pixel geq was
+           the single most expensive filter in the graph and nearly
+           invisible on a white disc) runs at most once per 30s cycle:
+           smooth flip 28.4-29.3s (scale-x = |cos(pi*u)|). The exact
+           logo artwork is only transformed, never redrawn.
+           eval=frame scale is used ONLY while something actually
+           moves: flip-on (whole video, opt-in) or the 0.8s build-in
+           segment (see LogoChain); a static logo gets no scale. */
+        public static string LogoScaleFilter(bool animation, bool flipOn)
         {
-            if (!animation) return "scale=iw:ih";
+            if (!animation) return "format=rgba";
             string build = "if(lt(t\\,0.8)\\,0.6+0.4*" + Ease(Clamp01("t/0.8")) + "\\,1)";
             string flip = "1";
-            if (shineFlip)
+            if (flipOn)
                 flip = "if(between(mod(t\\,30)\\,28.4\\,29.3)"
                      + "\\,max(0.08\\,abs(cos(PI*(mod(t\\,30)-28.4)/0.9)))\\,1)";
             return "scale=w='max(8\\,iw*" + build + "*" + flip + ")':h='ih*" + build
                  + "':eval=frame";
         }
-        /* Shine layer: white diagonal band clipped to the logo disc,
-           sweeping once per 30s cycle (27.5-28.6s). */
-        public static string LogoShineFilter(int w, int h)
+        /* Full logo-bug chain producing [logos] from the logo input.
+           Animation on + flip off + video longer than the build-in:
+           split into an animated head (trim 0-0.8, fade+scale, centred
+           on a transparent 0.8s plate because concat needs constant
+           dimensions) and a static tail (trim from 0.8, no scale, no
+           fade) joined by concat — so after 0.8s the only per-frame
+           work is the small overlay blend itself. Verified against
+           ffmpeg: seamless at 0.8s, exact frame count. */
+        static string LogoChain(string inLabel, LayerFile logo,
+            VideoOptionsData o, double mainDur)
         {
-            string cx = N(w / 2.0), cy = N(h / 2.0), r = N(Math.Min(w, h) / 2.0);
-            string sweep = "((mod(T\\,30)-27.5)/1.1)*(" + (w + h) + ")";
-            string alpha = "if(lt(pow(X-" + cx + "\\,2)+pow(Y-" + cy + "\\,2)\\,pow(" + r
-                + "\\,2))\\,165*exp(-pow((X+Y-" + sweep + ")/30\\,2))\\,0)";
-            return "color=c=white:s=" + w + "x" + h + ":r=15,format=rgba,"
-                 + "geq=r=255:g=255:b=255:a='" + alpha + "'";
+            if (!o.Animation)
+                return "[" + inLabel + "]format=rgba[logos]";
+            if (o.LogoShine || mainDur <= 0.9)
+                // flip cycles need per-frame scale; very short video:
+                // build-in is most of it anyway
+                return "[" + inLabel + "]format=rgba,"
+                     + "fade=t=in:st=0:d=0.5:alpha=1,"
+                     + LogoScaleFilter(true, o.LogoShine) + "[logos]";
+            int w = Math.Max(2, logo.W), h = Math.Max(2, logo.H);
+            return "[" + inLabel + "]format=rgba,split[logoa][logob];"
+                 + "[logoa]trim=0:0.8,setpts=PTS-STARTPTS,"
+                 + "fade=t=in:st=0:d=0.5:alpha=1,"
+                 + LogoScaleFilter(true, false) + "[logoanim];"
+                 + "color=c=black@0:s=" + w + "x" + h + ":r=30:d=0.8,"
+                 + "format=rgba[logoplate];"
+                 + "[logoplate][logoanim]overlay=x='(" + w + "-overlay_w)/2'"
+                 + ":y='(" + h + "-overlay_h)/2':shortest=1[logohead];"
+                 + "[logob]trim=start=0.8,setpts=PTS-STARTPTS+0.8/TB[logotail];"
+                 + "[logohead][logotail]concat=n=2:v=1:a=0[logos]";
         }
-        public static string LogoShineEnable()
-        { return "between(mod(t\\,30)\\,27.5\\,28.6)"; }
 
         /* Alpha fade in/out for a timed layer (exit animation). */
         static string FadeAlpha(LayerFile l, double inDur, double outDur)
@@ -508,52 +647,75 @@ namespace BanshkhaliJamaatStudio
             int cx = l.X + l.W / 2, cy = l.Y + l.H / 2;
             string enable = Enable(l);
             bool speaker = l.Kind.StartsWith("speaker") || l.Kind == "lower";
+            /* Speed (audit): a timed layer's input is looped for its
+               WINDOW only (-t End-Start in BuildExport) and shifted
+               onto the main timeline here, so fade/scale/decode run
+               only inside the window instead of the whole video.
+               Fade/slide expressions use absolute t, which the shift
+               preserves. shortest=1 must NOT be set on timed layers
+               (the finite layer would cut the whole video at End);
+               overlay's default eof repeat + enable window passes the
+               main frame through outside the window. Verified against
+               ffmpeg: exact frame count, layer only inside window.
+               Whole-video layers keep shortest=1 (input -t mainDur). */
+            bool timed = l.End > 0;
+            string shift = timed && l.Start > 0.01
+                ? "setpts=PTS+" + N(Math.Min(l.Start,
+                    Math.Max(0.1, plan.MainDuration))) + "/TB," : "";
+            string shortest = timed ? "" : ":shortest=1";
             // Animation OFF: no movement, but the timing window stays —
             // the name/headline still leaves on schedule (blueprint rule).
-            if (!o.Animation || l.Kind == "backdrop")
-                return "[" + inLabel + "][" + layerLabel + "]overlay=" + l.X + ":" + l.Y
-                     + enable + ":shortest=1[" + outLabel + "]";
+            if (!o.Animation || l.Kind == "backdrop") {
+                if (shift.Length == 0)
+                    return "[" + inLabel + "][" + layerLabel + "]overlay="
+                         + l.X + ":" + l.Y + enable + shortest
+                         + "[" + outLabel + "]";
+                return "[" + layerLabel + "]" + shift + "format=rgba["
+                     + layerLabel + "s];"
+                     + "[" + inLabel + "][" + layerLabel + "s]overlay="
+                     + l.X + ":" + l.Y + enable + shortest
+                     + "[" + outLabel + "]";
+            }
             if (speaker) {
                 // slide in from the left 0.5s, hold, slide out 0.5s
                 string off = "(pow(1-" + UIn(l, VideoTiming.SpeakerIn) + "\\,3)"
                     + "+pow(1-" + UOut(l, VideoTiming.SpeakerOut) + "\\,3))*"
                     + (l.W + 100);
-                return "[" + layerLabel + "]" + FadeAlpha(l, 0.5, 0.5)
+                return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
                      + "[" + layerLabel + "s];"
                      + "[" + inLabel + "][" + layerLabel + "s]overlay=x='"
-                     + l.X + "-" + off + "':y=" + l.Y + enable
-                     + ":shortest=1[" + outLabel + "]";
+                     + l.X + "-" + off + "':y=" + l.Y + enable + shortest + "[" + outLabel + "]";
             }
             switch (l.Kind) {
                 case "panel": case "footer": case "strip": {
                     int rise = Math.Min(l.H, 140);
                     string y = l.Y + "+" + rise + "*pow(1-" + UIn(l, 0.5)
                         + "\\,3)+" + rise + "*pow(1-" + UOut(l, 0.5) + "\\,3)";
-                    return "[" + layerLabel + "]" + FadeAlpha(l, 0.5, 0.5)
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
                          + "[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
-                         + ":y='" + y + "'" + enable + ":shortest=1[" + outLabel + "]";
+                         + ":y='" + y + "'" + enable + shortest + "[" + outLabel + "]";
                 }
                 case "header": {
                     int drop = Math.Min(l.H, 120);
                     string y = l.Y + "-" + drop + "*pow(1-" + UIn(l, 0.5)
                         + "\\,3)-" + drop + "*pow(1-" + UOut(l, 0.5) + "\\,3)";
-                    return "[" + layerLabel + "]" + FadeAlpha(l, 0.5, 0.5)
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
                          + "[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
-                         + ":y='" + y + "'" + enable + ":shortest=1[" + outLabel + "]";
+                         + ":y='" + y + "'" + enable + shortest + "[" + outLabel + "]";
                 }
                 case "chip": case "badge": {
                     // pop in with slight overshoot, shrink/fade out
                     string u = UIn(l, 0.5), uo = UOut(l, 0.5);
                     string f = "((0.6+0.4*" + Ease(u) + "+0.08*sin(PI*" + u
                         + "))*(0.6+0.4*" + Ease(uo) + "))";
-                    return "[" + layerLabel + "]" + FadeAlpha(l, 0.5, 0.5)
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
                          + ",scale=w='max(2\\,iw*" + f + ")':h='max(2\\,ih*" + f
                          + ")':eval=frame[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=x='" + cx
                          + "-overlay_w/2':y='" + cy + "-overlay_h/2'" + enable
-                         + ":shortest=1[" + outLabel + "]";
+                         + shortest + "[" + outLabel + "]";
                 }
                 case "tickerbar": {
                     // bar fades in with its ticker text (M-34)
@@ -563,20 +725,34 @@ namespace BanshkhaliJamaatStudio
                          + l.X + ":" + l.Y + ":shortest=1[" + outLabel + "]";
                 }
                 case "ticker": {
-                    // Starts ON screen (text beginning visible at t=0),
-                    // scrolls left inside the viewport right of the
-                    // place label — never over it (M-03). Speed scales
-                    // with text length so one loop takes ~8-30s.
+                    /* Seamless loop, NO blank period (audit critical):
+                       the old pad=iw+viewW + crop mod(W+viewW) spent
+                       viewW/speed seconds scrolling through blank
+                       padding. Now the text strip is tiled side by
+                       side (n copies, n*W >= W+viewW) and the crop
+                       offset is mod(t*speed, W): content is periodic
+                       with period W, the crop window [x, x+viewW]
+                       always lies inside real text, x=0 at t=0 starts
+                       on-screen, and the wrap is invisible because
+                       offset W shows exactly what offset 0 shows.
+                       Verified with blackdetect: no blank segment. */
                     var spec = VideoDesigns.Spec(plan.DesignId);
                     int viewW = Math.Max(200, spec.W - l.X);
-                    double speed = Math.Max(80, Math.Min(220,
-                        (l.W + viewW) / 24.0));
-                    string cropX = "mod(t*" + N(speed) + "\\,"
-                        + (l.W + viewW) + ")";
-                    return "[" + layerLabel + "]format=rgba,"
-                         + "fade=t=in:st=0:d=0.5:alpha=1,"
-                         + "pad=iw+" + viewW + ":ih:0:0:color=black@0,"
-                         + "crop=w=" + viewW + ":h=ih:x='" + cropX + "'"
+                    int tw = Math.Max(2, l.W);
+                    int copies = viewW / tw + 2; // n*tw >= tw+viewW
+                    double speed = Math.Max(80, Math.Min(170, tw / 14.0));
+                    string cropX = "mod(t*" + N(speed) + "\\," + tw + ")";
+                    var splitOut = new StringBuilder();
+                    var stackIn = new StringBuilder();
+                    for (int i = 0; i < copies; i++) {
+                        splitOut.Append("[tk").Append(i).Append(']');
+                        stackIn.Append("[tk").Append(i).Append(']');
+                    }
+                    return "[" + layerLabel + "]format=rgba,split=" + copies
+                         + splitOut + ";"
+                         + stackIn + "hstack=inputs=" + copies
+                         + ",crop=w=" + viewW + ":h=ih:x='" + cropX + "'"
+                         + ",fade=t=in:st=0:d=0.5:alpha=1"
                          + "[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=x="
                          + l.X + ":y=" + l.Y
@@ -585,17 +761,18 @@ namespace BanshkhaliJamaatStudio
                 case "titletext": {
                     string y = l.Y + "+60*pow(1-" + UIn(l, 0.9)
                         + "\\,3)+60*pow(1-" + UOut(l, 0.5) + "\\,3)";
-                    return "[" + layerLabel + "]" + FadeAlpha(l, 0.9, 0.5)
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.9, 0.5)
                          + "[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
-                         + ":y='" + y + "'" + enable + ":shortest=1[" + outLabel + "]";
+                         + ":y='" + y + "'" + enable + shortest + "[" + outLabel + "]";
                 }
                 default: { // shade and anything else: fade in/out on window
                     if (l.End > 0 || l.Start > 0)
-                        return "[" + layerLabel + "]" + FadeAlpha(l, 0.5, 0.5)
+                        return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
                              + "[" + layerLabel + "s];"
                              + "[" + inLabel + "][" + layerLabel + "s]overlay="
-                             + l.X + ":" + l.Y + enable + ":shortest=1[" + outLabel + "]";
+                             + l.X + ":" + l.Y + enable + shortest
+                             + "[" + outLabel + "]";
                     return "[" + inLabel + "][" + layerLabel + "]overlay=" + l.X + ":"
                          + l.Y + ":shortest=1[" + outLabel + "]";
                 }
@@ -607,8 +784,21 @@ namespace BanshkhaliJamaatStudio
         public static string BuildExport(VideoExportPlan plan)
         {
             var spec = VideoDesigns.Spec(plan.DesignId);
+            if (plan.Opt == null) plan.Opt = new VideoOptionsData();
             var o = plan.Opt;
             o.Normalize();
+            // belt-and-braces if a caller skipped Validate(): the
+            // graph must still never contain NaN/Infinity arguments
+            foreach (var c in plan.Clips) if (c != null) c.Normalize();
+            if (plan.Speakers != null)
+                foreach (var sp in plan.Speakers)
+                    if (sp != null) sp.Normalize();
+            foreach (var l in plan.Layers) {
+                if (!ClipItem.IsFinite(l.Start) || l.Start < 0) l.Start = 0;
+                if (!ClipItem.IsFinite(l.End)) l.End = -1;
+            }
+            double mainDur0 = Math.Max(0.1, plan.MainDuration);
+            bool intro0 = o.EffectiveIntro(spec), outro0 = o.EffectiveOutro(spec);
             var sb = new StringBuilder();
             sb.Append("-y -nostats -progress pipe:1 ");
             int inputIdx = 0;
@@ -623,10 +813,26 @@ namespace BanshkhaliJamaatStudio
                 sb.Append("-i ").Append(Q(c.Path)).Append(' ');
                 clipInput.Add(inputIdx++);
             }
-            // layer inputs are per-layer (speaker0, speaker1, ... unique)
+            /* Layer inputs are per-layer (speaker0, speaker1, ...
+               unique) and BOUNDED: a timed layer loops only for its
+               window (LayerOverlay shifts it into place with setpts),
+               a whole-video layer for the main duration, card layers
+               for their card. Previously every layer PNG was decoded
+               and fade/scale-processed for the whole video. */
             var layerInputs = new List<int>();
             foreach (var l in plan.Layers) {
-                sb.Append("-loop 1 -framerate 30 -i ").Append(Q(l.Path)).Append(' ');
+                double dur;
+                if (l.Kind == "title" || l.Kind == "titlelogo")
+                    dur = Math.Max(0.1, o.TitleDur);
+                else if (l.Kind == "outro" || l.Kind == "outrologo")
+                    dur = Math.Max(0.1, o.OutroDur);
+                else if (l.End > 0)
+                    dur = Math.Max(0.1, Math.Min(l.End - l.Start,
+                        Math.Max(0.1, mainDur0 - Math.Min(l.Start, mainDur0))));
+                else
+                    dur = mainDur0;
+                sb.Append("-loop 1 -framerate 30 -t ").Append(N(dur))
+                  .Append(" -i ").Append(Q(l.Path)).Append(' ');
                 layerInputs.Add(inputIdx++);
             }
             var layerInput = new Dictionary<string, int>();
@@ -641,7 +847,7 @@ namespace BanshkhaliJamaatStudio
                       .Append(" -i anullsrc=channel_layout=stereo:sample_rate=48000 ");
                     silenceInput["clip" + i] = inputIdx++;
                 }
-            bool intro = o.EffectiveIntro(spec), outro = o.EffectiveOutro(spec);
+            bool intro = intro0, outro = outro0;
             if (intro) {
                 sb.Append("-f lavfi -t ").Append(N(o.TitleDur))
                   .Append(" -i anullsrc=channel_layout=stereo:sample_rate=48000 ");
@@ -684,10 +890,22 @@ namespace BanshkhaliJamaatStudio
                 concatIn.Append("[v").Append(i).Append("][a").Append(i).Append(']');
             f.Add(concatIn + "concat=n=" + plan.Clips.Count + ":v=1:a=1[catv][cata]");
 
-            double mainDur = Math.Max(0.1, plan.MainDuration);
-            f.Add("color=c=0x072C1E:s=" + spec.W + "x" + spec.H + ":r=30:d=" + N(mainDur) + "[bg]");
-            f.Add("[bg][catv]overlay=" + spec.FootX + ":" + spec.FootY + ":shortest=1[base0]");
-            string cur = "base0"; int step = 0;
+            double mainDur = mainDur0;
+            string cur; int step = 0;
+            if (spec.FootX == 0 && spec.FootY == 0
+                && spec.FootW == spec.W && spec.FootH == spec.H) {
+                // footage covers the whole canvas (10/11 designs): the
+                // green bg + full-frame overlay under it was invisible
+                // work on every frame — skip it (design unchanged)
+                cur = "catv";
+            } else {
+                // press design: footage window over the backdrop set
+                f.Add("color=c=0x072C1E:s=" + spec.W + "x" + spec.H
+                    + ":r=30:d=" + N(mainDur) + "[bg]");
+                f.Add("[bg][catv]overlay=" + spec.FootX + ":" + spec.FootY
+                    + ":shortest=1[base0]");
+                cur = "base0";
+            }
             for (int i = 0; i < plan.Layers.Count; i++) {
                 var l = plan.Layers[i];
                 if (l.Kind == "logo" || l.Kind == "title" || l.Kind == "titlelogo"
@@ -699,32 +917,42 @@ namespace BanshkhaliJamaatStudio
                 f.Add(LayerOverlay(l, plan, cur, layerInputs[i] + ":v", next));
                 cur = next;
             }
-            // logo bug: static whole video after build-in; optional
-            // shine/flip at most once per 30s (toggle, default off)
+            // logo bug: build-in then static; optional flip at most
+            // once per 30s (toggle, default off; geq shine removed)
             LayerFile logo = null;
             foreach (var l in plan.Layers) if (l.Kind == "logo") logo = l;
             if (o.LogoOn && logo != null) {
                 int cx = logo.X + logo.W / 2, cy = logo.Y + logo.H / 2;
-                string logoChain = o.Animation
-                    ? "format=rgba,fade=t=in:st=0:d=0.5:alpha=1,"
-                      + LogoScaleFilter(true, o.LogoShine)
-                    : LogoScaleFilter(false, false);
-                f.Add("[" + layerInput["logo"] + ":v]" + logoChain + "[logos]");
+                f.Add(LogoChain(layerInput["logo"] + ":v", logo, o, mainDur));
                 string next = "base" + (++step);
                 f.Add("[" + cur + "][logos]overlay=x='" + cx + "-overlay_w/2':y='" + cy
                     + "-overlay_h/2':shortest=1[" + next + "]");
                 cur = next;
-                if (o.Animation && o.LogoShine) {
-                    f.Add(LogoShineFilter(logo.W, logo.H) + "[shine]");
-                    next = "base" + (++step);
-                    f.Add("[" + cur + "][shine]overlay=" + logo.X + ":" + logo.Y
-                        + ":enable='" + LogoShineEnable() + "':shortest=1[" + next + "]");
-                    cur = next;
-                }
             }
             f.Add("[" + cur + "]format=yuv420p[mainv]");
 
-            string finalV = "mainv", finalA = "cata";
+            /* Loudness (audit M2 + video critical): loudnorm runs on
+               the MAIN segment only, BEFORE the silent intro/outro
+               cards are concatenated — previously 6.5s of card silence
+               dragged the measurement down (~2 LU quieter speech in
+               package designs). Single-pass loudnorm is dynamic and
+               cannot guarantee exactly -14 LUFS, but excluding card
+               silence removes the design-dependent error. Volume
+               stays AFTER loudnorm (else the slider is normalised
+               away, M-25) and a limiter after volume caps peaks at
+               0.841 (-1.5 dBFS) so volume up to 1.5x can no longer
+               break the true-peak ceiling; level=0 stops alimiter's
+               auto-level from re-normalising, latency=1 compensates
+               its lookahead delay. Silent clips inside the main
+               timeline still count toward the measurement. */
+            string mainA = "[cata]aresample=48000";
+            if (o.Loudnorm)
+                mainA += ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
+            mainA += ",volume=" + N(Math.Max(0, Math.Min(1.5, o.Volume)))
+                   + ",alimiter=limit=0.841:attack=5:release=50:level=0:latency=1";
+            f.Add(mainA + "[maina]");
+
+            string finalV = "mainv", finalA = "maina";
             if (intro || outro) {
                 var segV = new List<string>(); var segA = new List<string>();
                 if (intro) {
@@ -733,7 +961,7 @@ namespace BanshkhaliJamaatStudio
                     f.Add("[" + silenceInput["title"] + ":a]asetpts=PTS-STARTPTS[ta]");
                     segV.Add("[tv]"); segA.Add("[ta]");
                 }
-                segV.Add("[mainv]"); segA.Add("[cata]");
+                segV.Add("[mainv]"); segA.Add("[maina]");
                 if (outro) {
                     f.Add(CardSegment(plan, layerInput, "outro", "outrologo",
                         o.OutroDur, spec, "ov"));
@@ -753,11 +981,7 @@ namespace BanshkhaliJamaatStudio
                         + ",fade=t=out:st=" + N(Math.Max(0, total - fd)) + ":d=" + N(fd) + ",";
             }
             f.Add(vChain + "format=yuv420p[vout]");
-            // volume AFTER loudnorm, else loudnorm normalizes the
-            // user's volume away and the slider does nothing (M-25)
             string aChain = "[" + finalA + "]aresample=48000";
-            if (o.Loudnorm) aChain += ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
-            aChain += ",volume=" + N(Math.Max(0, Math.Min(1.5, o.Volume)));
             if (o.Fade) {
                 double fd = Math.Min(0.6, total / 4);
                 aChain += ",afade=t=in:st=0:d=" + N(fd)
@@ -767,10 +991,23 @@ namespace BanshkhaliJamaatStudio
 
             sb.Append("-filter_complex \"").Append(string.Join(";", f.ToArray())).Append("\" ");
             sb.Append("-map \"[vout]\" -map \"[aout]\" ");
-            string preset = o.Quality == 0 ? "veryfast" : "medium";
+            /* Quality: Q0 is the weak-PC default — superfast/CRF26
+               (was veryfast; audit measured 0.32-1.04x realtime on a
+               far faster VM). maxrate/bufsize bound worst-case disk
+               on noisy footage (unbounded CRF hit 29.5 Mbps in the
+               audit); bt709 tags stop players guessing the matrix. */
+            string preset = o.Quality == 0 ? "superfast"
+                : o.Quality == 2 ? "medium" : "veryfast";
             string crf = o.Quality == 0 ? "26" : o.Quality == 2 ? "18" : "21";
+            string maxrate = o.Quality == 0 ? "6M"
+                : o.Quality == 2 ? "16M" : "10M";
+            string bufsize = o.Quality == 0 ? "12M"
+                : o.Quality == 2 ? "32M" : "20M";
             sb.Append("-c:v libx264 -preset ").Append(preset).Append(" -crf ").Append(crf)
-              .Append(" -profile:v high -r 30 -c:a aac -b:a ")
+              .Append(" -maxrate ").Append(maxrate).Append(" -bufsize ").Append(bufsize)
+              .Append(" -profile:v high -r 30")
+              .Append(" -color_primaries bt709 -color_trc bt709 -colorspace bt709")
+              .Append(" -c:a aac -b:a ")
               .Append(o.Quality == 0 ? "128k" : "160k")
               .Append(" -ar 48000 -movflags +faststart -t ").Append(N(total)).Append(' ');
             sb.Append(Q(plan.OutputPath));
@@ -778,7 +1015,9 @@ namespace BanshkhaliJamaatStudio
         }
 
         /* Intro/outro card segment: bg + text fade/rise in and fade out
-           + logo build-up (scale ease + one flip + shine sweep). */
+           + logo build-up (scale ease + one flip; geq shine removed).
+           Card layer inputs are bounded to the card duration, so the
+           eval=frame logo scale runs for ~3s, not the whole video. */
         static string CardSegment(VideoExportPlan plan, Dictionary<string, int> layerInput,
             string textKind, string logoKind, double dur, VideoSpec spec, string outLabel)
         {
@@ -822,18 +1061,6 @@ namespace BanshkhaliJamaatStudio
                         + "-overlay_w/2':y='" + cy + "-overlay_h/2':shortest=1["
                         + outLabel + "2]");
                     cur = outLabel + "2";
-                    // one shine sweep across the built logo (1.0-1.9s)
-                    string sweep = "((T-1.0)/0.9)*(" + (logo.W + logo.H) + ")";
-                    string alpha = "if(lt(pow(X-" + N(logo.W / 2.0) + "\\,2)+pow(Y-"
-                        + N(logo.H / 2.0) + "\\,2)\\,pow(" + N(Math.Min(logo.W, logo.H) / 2.0)
-                        + "\\,2))\\,170*exp(-pow((X+Y-" + sweep + ")/34\\,2))\\,0)";
-                    parts.Add("color=c=white:s=" + logo.W + "x" + logo.H
-                        + ":r=15,format=rgba,geq=r=255:g=255:b=255:a='" + alpha
-                        + "'[" + outLabel + "sh]");
-                    parts.Add("[" + cur + "][" + outLabel + "sh]overlay=" + logo.X + ":"
-                        + logo.Y + ":enable='between(t\\,1.0\\,1.9)':shortest=1["
-                        + outLabel + "3]");
-                    cur = outLabel + "3";
                 } else {
                     parts.Add("[" + cur + "][" + layerInput[logoKind] + ":v]overlay="
                         + logo.X + ":" + logo.Y + ":shortest=1[" + outLabel + "2]");

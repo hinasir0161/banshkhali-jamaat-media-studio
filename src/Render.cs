@@ -1464,28 +1464,52 @@ namespace BanshkhaliJamaatStudio
                 default: y = 880; w = 900; break; // video-intro (square)
             }
         }
+        /* Speaker-photo cache (C7): the cached master is NEVER drawn
+           directly and never handed out — every render gets its own
+           clone made under the lock (GDI+ images are not thread-safe
+           for concurrent DrawImage), so eviction disposing a master
+           can never dispose an image in use. Keyed by
+           path+mtime+length so replacing the file at the same path
+           is picked up. Masters are downscaled on load to the size
+           the disc actually needs (dia ~104, cap 384 longest side)
+           instead of caching full-resolution phone photos. */
         static readonly Dictionary<string, Image> _speakerPhotos =
             new Dictionary<string, Image>();
         static readonly List<string> _speakerPhotoOrder = new List<string>();
+        const int SpeakerPhotoMaxDim = 384;
+        /* Returns a caller-owned clone, or null. Caller must Dispose. */
         static Image SpeakerPhoto(string path)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            if (string.IsNullOrEmpty(path)) return null;
+            string key;
+            try {
+                var fi = new FileInfo(path);
+                if (!fi.Exists) return null;
+                key = path + "|" + fi.LastWriteTimeUtc.Ticks + "|" + fi.Length;
+            } catch { return null; }
             lock (_speakerPhotos) {
                 Image img;
-                if (_speakerPhotos.TryGetValue(path, out img)) return img;
+                if (_speakerPhotos.TryGetValue(key, out img))
+                    return img == null ? null : new Bitmap(img);
                 try {
                     using (var fs = File.OpenRead(path))
                     using (var ms = new MemoryStream()) {
                         fs.CopyTo(ms); ms.Position = 0;
                         using (var raw = Image.FromStream(ms)) {
+                            // refuse absurd rasters before allocating a
+                            // full copy in this 32-bit process
+                            if ((long)raw.Width * raw.Height > 64L * 1000 * 1000)
+                                return null;
                             // M-17: read EXIF before the copy drops it
                             int ori = ExifOrientationOf(raw);
                             img = new Bitmap(raw);
                             ApplyOrientationValue(img, ori);
                         }
                     }
+                    img = DownscaleCap(img, SpeakerPhotoMaxDim);
                 } catch { return null; }
-                // M-18: cap ~40, dispose evicted images (no leak on clear)
+                // cap ~40 masters; evicted masters are disposed, but
+                // renders hold clones, so nothing in use is disposed
                 while (_speakerPhotos.Count >= 40 && _speakerPhotoOrder.Count > 0) {
                     string oldKey = _speakerPhotoOrder[0];
                     _speakerPhotoOrder.RemoveAt(0);
@@ -1495,10 +1519,25 @@ namespace BanshkhaliJamaatStudio
                         if (oldImg != null) oldImg.Dispose();
                     }
                 }
-                _speakerPhotos[path] = img;
-                _speakerPhotoOrder.Add(path);
-                return img;
+                _speakerPhotos[key] = img;
+                _speakerPhotoOrder.Add(key);
+                return new Bitmap(img);
             }
+        }
+        /* Downscale so the longest side <= maxDim (aspect kept).
+           Takes ownership of src; returns src itself if already small. */
+        static Image DownscaleCap(Image src, int maxDim)
+        {
+            int longest = Math.Max(src.Width, src.Height);
+            if (longest <= maxDim) return src;
+            float k = (float)maxDim / longest;
+            int w = Math.Max(1, (int)Math.Round(src.Width * k));
+            int h = Math.Max(1, (int)Math.Round(src.Height * k));
+            var small = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (var g = G(small))
+                g.DrawImage(src, 0, 0, w, h);
+            src.Dispose();
+            return small;
         }
         /* One speaker name super: name + পদবি/org, optional photo disc.
            Drawn as its own timed layer — never baked into a panel. */
@@ -1511,7 +1550,8 @@ namespace BanshkhaliJamaatStudio
             Rect(g, Color.White, x, y, w, h);
             Rect(g, Gold, x, y, 14, h);
             float tx = Margin;
-            var photo = SpeakerPhoto(sp.PhotoPath);
+            // caller-owned clone from the cache (C7) — dispose after draw
+            using (var photo = SpeakerPhoto(sp.PhotoPath))
             if (photo != null) {
                 float dia = h - 24, cx = x + 14 + 16 + dia / 2, cy = y + h / 2;
                 var state = g.Save();
@@ -1727,18 +1767,29 @@ namespace BanshkhaliJamaatStudio
                         if (VisibleKind(type, d, kind, "backdrop")) {
                             Rect(g, Green, 0, 0, W, 430);
                             bool backdropLogos = d.LogoOn && OptOf(d).LogoOn;
+                            /* Geometry (audit critical): the old grid
+                               x=150+c*390 put column 5's text at
+                               1770+260=2030, off the 1920 canvas and
+                               under the logo bug. New grid fits inside
+                               1920 and clears the bug at every size/
+                               side (bug dia 110, large 141: spans
+                               x<=171 left or x>=1749 right, y 30..171):
+                               centres 220..1480 step 315, logo spans
+                               centre+-42 (first >=178, last <=1522),
+                               text centre+52..+252 (last <=1732<1749,
+                               21px clear of the next logo at +273). */
                             for (int r = 0; r < 2; r++)
                                 for (int c = 0; c < 5; c++) {
-                                    float x = 150 + c * 390, y = 108 + r * 205;
+                                    float x = 220 + c * 315, y = 108 + r * 205;
                                     if (backdropLogos)
                                         DrawLogo(g, d.Logo, x, y, 84, ring: Gold);
                                     var fit = ComputeFit(g,
                                         d.Get("kicker", "প্রেস ব্রিফিং"), "semi", 38,
-                                        28, 260, 1, 1.15f);
+                                        28, 200, 1, 1.15f);
                                     if (fit.Lines.Count > 0)
                                         using (var br = new SolidBrush(SubLight))
                                             g.DrawString(fit.Lines[0],
-                                                Fonts.Get("semi", fit.Size), br, x + 60,
+                                                Fonts.Get("semi", fit.Size), br, x + 52,
                                                 y - 24, StringFormat.GenericTypographic);
                                 }
                         }
