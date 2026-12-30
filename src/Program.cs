@@ -50,12 +50,28 @@ namespace BanshkhaliJamaatStudio
         bool _dragging; Point _dragStart; double _dragOffX, _dragOffY;
         string _videoPath = "";
         double _videoDuration = 0; bool _videoHasAudio = false;
-        TextBox _trimStart, _trimEnd;
-        Label _videoInfo;
-        CheckBox _smallUpload;
+        // v0.4.0 video editor state
+        readonly List<ClipItem> _clips = new List<ClipItem>();
+        VideoOptionsData _videoOpt = new VideoOptionsData();
+        ListBox _clipList;
+        TextBox _trimStart, _trimEnd, _lowerStartBox, _lowerDurBox, _titleDurBox, _outroDurBox;
+        Label _totalDurLabel, _etaLabel, _previewTimeLabel;
+        CheckBox _muteCheck, _loudnormCheck, _fadeCheck, _animCheck, _logoCheck;
+        ComboBox _fillCombo, _qualityCombo, _logoPosCombo, _logoSizeCombo, _rotateCombo;
+        TrackBar _volumeBar, _seekBar;
         ProgressBar _progress;
-        Button _exportBtn, _cancelBtn;
+        Button _exportBtn, _cancelBtn, _playBtn, _openFolderBtn;
         Process _ffmpegProc;
+        bool _exportCancelled;
+        string _lastExportPath = "";
+        // preview player (WMP ActiveX with frame-preview fallback)
+        Panel _previewPanel;
+        Control _wmpHost;
+        object _wmpOcx;
+        bool _wmpOk, _previewPlaying, _seekDragging;
+        System.Windows.Forms.Timer _previewTimer;
+        double _previewPos = 0;
+        int _previewClipIndex = -1;
         string _projectPath = "";
 
         public MainForm()
@@ -160,6 +176,7 @@ namespace BanshkhaliJamaatStudio
 
         void ClearContent()
         {
+            StopPreview();
             _type = null;
             _boxes.Clear(); _titleCombos.Clear(); _datePickers.Clear();
             _content.Controls.Clear();

@@ -6,6 +6,16 @@ Bangladesh Jamaat-e-Islami style, for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.4.0 (video overhaul): 12 video designs (square panel, reels,
+16:9 package with animated title card/lower-third/outro, 16:9 news +
+ticker, square/reels news, speech/quote, live frame, press briefing +
+ticker, song title, intro/outro, portrait 4:5), multi-clip editor
+(add/remove/reorder, per-clip trim/mute/rotate, fill/fit, volume,
+loudnorm, fade), in-app preview player (Windows Media Player control
+with FFmpeg frame-preview fallback), live export progress % + ETA +
+cancel, quality options, disk-space warning, and smooth element
+animation with news-style logo animation throughout (build-in, shine
+sweep and flip every 9 seconds; title/outro logo build-up).
 Version 0.3.0 (professional finishing): universal auto-fit text
 (font shrinks/wraps/ellipsizes inside its box; panel blocks measured
 footer-safe and vertically centred), per-field character limits with

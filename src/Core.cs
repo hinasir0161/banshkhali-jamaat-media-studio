@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.3.0";
+        public const string Version = "0.4.0";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -453,20 +453,86 @@ namespace BanshkhaliJamaatStudio
             new TypeDef("titlecard", "টাইটেল কার্ড ১৯২০×১০৮০", "card", "থাম্বনেইল",
                 new FieldDef("programme", "কর্মসূচির নাম", "কর্মসূচির নাম এখানে বসবে"))
                 { HasPhoto = false },
-            // ভিডিও
-            new TypeDef("video-square", "ভিডিও বর্গ (১:১)", "video", "ভিডিও",
+            // ভিডিও (12 designs, v0.4.0)
+            new TypeDef("video-square", "ভিডিও বর্গ প্যানেল (১:১)", "video", "ভিডিও",
                 new FieldDef("quote1", "উক্তি (প্রথম লাইন)", "“বক্তব্যের মূল উক্তি এখানে বসবে,"),
                 new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-vertical", "ভিডিও রিলস (৯:১৬)", "video", "ভিডিও",
                 new FieldDef("headline", "শিরোনাম", "ভিডিওর শিরোনাম এখানে বসবে"),
+                new FieldDef("headline2", "শিরোনাম লাইন ২", "দ্বিতীয় লাইন এখানে বসবে"),
                 new FieldDef("quote1", "উক্তি", "“বক্তব্যের মূল উক্তি এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
-                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
+            new TypeDef("video-wide", "ওয়াইডস্ক্রিন প্যাকেজ (১৬:৯)", "video", "ভিডিও",
+                new FieldDef("programme", "কর্মসূচির নাম (টাইটেল কার্ডে)", "কর্মসূচির নাম এখানে বসবে"),
+                new FieldDef("name", "নাম (লোয়ার থার্ডে)", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+            new TypeDef("video-wide-news", "ওয়াইডস্ক্রিন সংবাদ (১৬:৯)", "video", "ভিডিও",
+                new FieldDef("headline", "হেডলাইন লাইন ১", "বাঁশখালীতে সড়ক নির্মাণকাজ পরিদর্শন"),
+                new FieldDef("sub", "হেডলাইন লাইন ২", "করলেন সংসদ সদস্য — বিস্তারিত ভিডিওতে"),
+                new FieldDef("ticker", "চলমান লেখা (টিকার)",
+                    "সর্বশেষ: কর্মসূচির খবর এখানে চলমান লেখা হিসেবে যাবে"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+            new TypeDef("video-square-news", "বর্গ সংবাদ ভিডিও (১:১)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "সংবাদ"),
+                new FieldDef("h1", "হেডলাইন লাইন ১", "সড়ক নির্মাণকাজ পরিদর্শন"),
+                new FieldDef("h2", "হেডলাইন লাইন ২ (হলুদ)", "করলেন সংসদ সদস্য"),
+                new FieldDef("name", "নাম (ঐচ্ছিক)"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+            new TypeDef("video-reels-news", "রিলস সংবাদ (৯:১৬)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "সংবাদ"),
+                new FieldDef("h1", "হেডলাইন লাইন ১", "সড়ক নির্মাণকাজ"),
+                new FieldDef("h2", "হেডলাইন লাইন ২ (হলুদ)", "পরিদর্শন করলেন"),
+                new FieldDef("h3", "হেডলাইন লাইন ৩", "সংসদ সদস্য"),
+                new FieldDef("name", "নাম (ঐচ্ছিক)"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+            new TypeDef("video-speech", "বক্তব্য/উক্তি বর্গ (১:১)", "video", "ভিডিও",
+                new FieldDef("quote1", "উক্তি লাইন ১", "বড় উক্তি এখানে বসবে,"),
+                new FieldDef("quote2", "উক্তি লাইন ২", "তিন লাইন পর্যন্ত"),
+                new FieldDef("quote3", "উক্তি লাইন ৩ (হলুদ)", "সুন্দরভাবে সাজানো”"),
+                new FieldDef("name", "নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
+            new TypeDef("video-live", "লাইভ ফ্রেম (১৬:৯)", "video", "ভিডিও",
+                new FieldDef("programme", "কর্মসূচির নাম", "কর্মসূচির নাম এখানে বসবে"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
+            new TypeDef("video-press", "প্রেস ব্রিফিং (১৬:৯)", "video", "ভিডিও",
+                new FieldDef("headline", "বক্তব্যের মূল কথা", "বক্তব্যের মূল কথা এখানে বসবে"),
+                new FieldDef("ticker", "চলমান লেখা (টিকার)",
+                    "চলমান লেখা এখানে যাবে — সংগঠনের নাম ও পেজের নামসহ"),
+                new FieldDef("name", "নাম (ঐচ্ছিক)"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
+            new TypeDef("video-song", "সংগীত শিরোনাম (১৬:৯)", "video", "ভিডিও",
+                new FieldDef("kicker", "ধরন", "ইসলামী সংগীত"),
+                new FieldDef("headline", "সংগীতের শিরোনাম লাইন ১", "সংগীতের শিরোনাম"),
+                new FieldDef("headline2", "শিরোনাম লাইন ২ (হলুদ)", "এখানে বসবে"),
+                new FieldDef("name", "শিল্পীর নাম", "নাম এখানে বসবে"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
+            new TypeDef("video-intro", "ইনট্রো/আউট্রো বর্গ (১:১)", "video", "ভিডিও",
+                new FieldDef("programme", "কর্মসূচির নাম (ইনট্রোতে)", "কর্মসূচির নাম এখানে বসবে"),
+                new FieldDef("outro", "আউট্রোর বড় লেখা", "ধন্যবাদ"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
+            new TypeDef("video-portrait", "পোর্ট্রেট ভিডিও (৪:৫)", "video", "ভিডিও",
+                new FieldDef("headline", "হেডলাইন লাইন ১", "হেডলাইন / বক্তব্যের"),
+                new FieldDef("headline2", "হেডলাইন লাইন ২ (হলুদ)", "মূল কথা এখানে বসবে"),
+                new FieldDef("name", "নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
             // বিজ্ঞপ্তি
             new TypeDef("notice", "A4 বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
                 new FieldDef("memo", "স্মারক নং"),
@@ -513,13 +579,15 @@ namespace BanshkhaliJamaatStudio
                     f.MaxLen = 34; f.Hint = "এক লাইনে ছোট শিরোনাম, যেমন: বাঁশখালীতে সড়ক নির্মাণকাজ"; break;
                 case "h2": case "title2":
                     f.MaxLen = 34; f.Hint = "বড় রঙিন লাইন, যেমন: পরিদর্শন করলেন"; break;
-                case "headline":
+                case "headline": case "headline2": case "outro":
                     f.MaxLen = 34; f.Hint = "বড় শিরোনাম ছোট রাখুন, যেমন: অভিনন্দন / ঈদ মোবারক"; break;
+                case "ticker":
+                    f.MaxLen = 140; f.Hint = "নিচে চলমান লেখা, যেমন: সর্বশেষ: কর্মসূচির খবর এখানে যাবে"; break;
                 case "sub":
                     f.MaxLen = 70; f.Hint = "নিচের ছোট লাইন, যেমন: প্রধান অতিথি: নাম এখানে বসবে"; break;
                 case "name": case "signname": case "deceased": case "chief": case "chair":
                     f.MaxLen = 40; f.Hint = "পুরো নাম লিখুন, যেমন: মাওলানা মুহাম্মদ আবদুর রহমান"; break;
-                case "quote1": case "quote2":
+                case "quote1": case "quote2": case "quote3":
                     f.MaxLen = 60; f.Hint = "উক্তির এক লাইন, যেমন: জনগণের সেবাই আমাদের অঙ্গীকার"; break;
                 case "programme":
                     f.MaxLen = 45; f.Hint = "কর্মসূচির নাম, যেমন: বার্ষিক কর্মী সম্মেলন ২০২৭"; break;
@@ -588,6 +656,9 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public double TrimStart = 0;
         [DataMember] public double TrimEnd = 0;       // 0 = to end
         [DataMember] public string SavedAt = "";
+        // v0.4.0 video editor (null in old projects — always null-check)
+        [DataMember] public List<ClipItem> Clips;
+        [DataMember] public VideoOptionsData VideoOptions;
     }
 
     [DataContract]

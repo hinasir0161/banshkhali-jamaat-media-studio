@@ -21,6 +21,7 @@ namespace BanshkhaliJamaatStudio
             foreach (var kv in _boxes) d.F[kv.Key] = kv.Value.Text;
             foreach (var kv in _titleCombos) d.F[kv.Key] = kv.Value.Text;
             foreach (var kv in _datePickers) d.F[kv.Key] = BengaliDate.ToIso(kv.Value.Value);
+            d.LogoPos = _videoOpt.LogoPos; d.LogoSize = _videoOpt.LogoSize;
             if (_titleTouched) d.F["__titleTouched"] = "1";
             return d;
         }
@@ -193,31 +194,7 @@ namespace BanshkhaliJamaatStudio
             }
 
             if (type.Module == "video") {
-                ActionButton("ভিডিও বেছে নিন", 24, y, 300, (s, e) => PickVideo(), primary: true);
-                y += 46;
-                _videoInfo = new Label {
-                    Text = _videoPath.Length > 0 ? Path.GetFileName(_videoPath) : "কোনো ভিডিও বেছে নেওয়া হয়নি",
-                    Location = new Point(24, y), Width = 300, Height = 36, ForeColor = Color.Gray
-                };
-                _content.Controls.Add(_videoInfo); y += 40;
-                _content.Controls.Add(new Label { Text = "শুরু (সেকেন্ড):", Location = new Point(24, y), AutoSize = true });
-                _trimStart = new TextBox { Location = new Point(140, y), Width = 80, Text = "0" };
-                _content.Controls.Add(_trimStart);
-                _content.Controls.Add(new Label { Text = "শেষ (0=শেষ পর্যন্ত):", Location = new Point(24, y + 34), AutoSize = true });
-                _trimEnd = new TextBox { Location = new Point(170, y + 34), Width = 80, Text = "0" };
-                _content.Controls.Add(_trimEnd);
-                y += 76;
-                _smallUpload = new CheckBox {
-                    Text = "ছোট upload সংস্করণ (দ্রুত)", Location = new Point(24, y), Width = 300
-                };
-                _content.Controls.Add(_smallUpload); y += 34;
-                _exportBtn = ActionButton("MP4 Export করুন", 24, y, 190, (s, e) => ExportVideo(), primary: true);
-                _cancelBtn = ActionButton("বাতিল", 222, y, 102, (s, e) => CancelExport());
-                _cancelBtn.Enabled = false;
-                y += 46;
-                _progress = new ProgressBar { Location = new Point(24, y), Width = 300, Height = 20 };
-                _content.Controls.Add(_progress);
-                y += 30;
+                y = BuildVideoEditor(y);
             }
 
             if (type.Module == "card") {
@@ -236,22 +213,28 @@ namespace BanshkhaliJamaatStudio
                     if (dlg.ShowDialog() == DialogResult.OK) OpenProject(dlg.FileName);
             });
 
-            _preview = new PictureBox {
-                Location = new Point(348, 52), Size = new Size(560, 560),
-                SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(230, 235, 230),
-                BorderStyle = BorderStyle.FixedSingle, Cursor = Cursors.Hand
-            };
-            _preview.MouseDown += (s, e) => {
-                _dragging = true; _dragStart = e.Location; _dragOffX = _offX; _dragOffY = _offY;
-            };
-            _preview.MouseMove += (s, e) => {
-                if (!_dragging) return;
-                _offX = Math.Max(-1, Math.Min(1, _dragOffX - (e.X - _dragStart.X) / 220.0));
-                _offY = Math.Max(-1, Math.Min(1, _dragOffY - (e.Y - _dragStart.Y) / 220.0));
-                RefreshPreview();
-            };
-            _preview.MouseUp += (s, e) => _dragging = false;
-            _content.Controls.Add(_preview);
+            if (type.Module == "video") {
+                BuildPreviewPanel();
+                if (_clips.Count > 0) SetPreviewClip(Math.Min(
+                    Math.Max(0, _clipList.SelectedIndex), _clips.Count - 1));
+            } else {
+                _preview = new PictureBox {
+                    Location = new Point(348, 52), Size = new Size(560, 560),
+                    SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.FromArgb(230, 235, 230),
+                    BorderStyle = BorderStyle.FixedSingle, Cursor = Cursors.Hand
+                };
+                _preview.MouseDown += (s, e) => {
+                    _dragging = true; _dragStart = e.Location; _dragOffX = _offX; _dragOffY = _offY;
+                };
+                _preview.MouseMove += (s, e) => {
+                    if (!_dragging) return;
+                    _offX = Math.Max(-1, Math.Min(1, _dragOffX - (e.X - _dragStart.X) / 220.0));
+                    _offY = Math.Max(-1, Math.Min(1, _dragOffY - (e.Y - _dragStart.Y) / 220.0));
+                    RefreshPreview();
+                };
+                _preview.MouseUp += (s, e) => _dragging = false;
+                _content.Controls.Add(_preview);
+            }
             RefreshPreview();
         }
 
@@ -354,6 +337,10 @@ namespace BanshkhaliJamaatStudio
                 double ts, te;
                 if (_trimStart != null && double.TryParse(_trimStart.Text, out ts)) p.TrimStart = ts;
                 if (_trimEnd != null && double.TryParse(_trimEnd.Text, out te)) p.TrimEnd = te;
+                p.Clips = new List<ClipItem>();
+                foreach (var c in _clips) p.Clips.Add(c.Clone());
+                p.VideoOptions = CloneOptions(_videoOpt);
+                if (_clips.Count > 0) p.VideoPath = _clips[0].Path;
                 JsonStore.Save(dlg.FileName, p);
                 _projectPath = dlg.FileName;
                 RecentStore.Add(RecentPath, dlg.FileName, _type.Name + " — " + Orgs.Branch[_org]);
@@ -375,63 +362,577 @@ namespace BanshkhaliJamaatStudio
             }
             _zoom = p.PhotoZoom; _offX = p.PhotoOffX; _offY = p.PhotoOffY;
             _videoPath = p.VideoPath;
+            _clips.Clear();
+            if (p.Clips != null && p.Clips.Count > 0) {
+                foreach (var c in p.Clips) if (c != null) _clips.Add(c.Clone());
+            } else if (_videoPath.Length > 0) {
+                // legacy single-video project
+                _clips.Add(new ClipItem { Path = _videoPath,
+                    TrimStart = p.TrimStart, TrimEnd = p.TrimEnd });
+            }
+            if (p.VideoOptions != null) _videoOpt = CloneOptions(p.VideoOptions);
             BuildMaker(Catalog.ById(p.Type));
             if (Catalog.IsLegacyLandscape(p.Type))
                 MessageBox.Show("এই প্রজেক্টটি আগের ল্যান্ডস্কেপ ডিজাইনে করা। " +
                     "এখন ডিজাইনটি বর্গ (1080×1080) আকারে খোলা হয়েছে, লেখা-ছবি ঠিক আছে।");
-            if (_trimStart != null) _trimStart.Text = p.TrimStart.ToString("0.###");
-            if (_trimEnd != null) _trimEnd.Text = p.TrimEnd.ToString("0.###");
-            if (_videoPath.Length > 0) ProbeVideo(_videoPath);
+            foreach (var c in _clips) if (c.Duration <= 0) ProbeClipAsync(c);
+            RefreshClipList(); SyncClipEditor();
             _projectPath = path;
             RecentStore.Add(RecentPath, path, Catalog.ById(p.Type).Name + " — " + Orgs.Branch[_org]);
         }
 
-        // ---------- video ----------
+        // ---------- v0.4.0 video editor ----------
         string FfmpegPath { get { return Path.Combine(_baseDir, "ffmpeg.exe"); } }
 
-        void PickVideo()
+        Label SmallLabel(string text, int x, int y, int w = 300)
         {
-            using (var dlg = new OpenFileDialog {
-                Filter = "ভিডিও|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.3gp"
-            }) {
-                if (dlg.ShowDialog() != DialogResult.OK) return;
-                _videoPath = dlg.FileName;
-                ProbeVideo(_videoPath);
-            }
+            var l = new Label { Text = text, Location = new Point(x, y), Width = w,
+                Height = 20, ForeColor = Renderer.Green2,
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
+            _content.Controls.Add(l); return l;
+        }
+        CheckBox OptCheck(string text, int x, int y, bool value, Action<bool> onChange)
+        {
+            var c = new CheckBox { Text = text, Location = new Point(x, y),
+                Width = 300, Height = 26, Checked = value };
+            c.CheckedChanged += (s, e) => onChange(c.Checked);
+            _content.Controls.Add(c); return c;
+        }
+        ComboBox OptCombo(int x, int y, int w, string[] items, int selected,
+            Action<int> onChange)
+        {
+            var c = new ComboBox { Location = new Point(x, y), Width = w,
+                DropDownStyle = ComboBoxStyle.DropDownList };
+            c.Items.AddRange(items);
+            c.SelectedIndex = Math.Max(0, Math.Min(items.Length - 1, selected));
+            c.SelectedIndexChanged += (s, e) => onChange(c.SelectedIndex);
+            _content.Controls.Add(c); return c;
         }
 
-        void ProbeVideo(string path)
+        int BuildVideoEditor(int y)
         {
-            _videoDuration = 0; _videoHasAudio = false;
+            SmallLabel("ভিডিও ক্লিপ (একাধিক জোড়া দেওয়া যাবে)", 24, y); y += 24;
+            _clipList = new ListBox { Location = new Point(24, y), Width = 300,
+                Height = 104, Font = new Font("Segoe UI", 9.5f) };
+            _clipList.SelectedIndexChanged += (s, e) => {
+                SyncClipEditor();
+                if (_clipList.SelectedIndex >= 0)
+                    SetPreviewClip(_clipList.SelectedIndex);
+            };
+            _content.Controls.Add(_clipList); y += 110;
+            ActionButton("＋ ক্লিপ যোগ করুন", 24, y, 146, (s, e) => PickVideos(), primary: true);
+            ActionButton("বাদ দিন", 178, y, 146, (s, e) => RemoveClip());
+            y += 44;
+            ActionButton("↑ উপরে", 24, y, 146, (s, e) => MoveClip(-1));
+            ActionButton("↓ নিচে", 178, y, 146, (s, e) => MoveClip(1));
+            y += 48;
+            _totalDurLabel = new Label { Location = new Point(24, y), Width = 300,
+                Height = 22, ForeColor = Renderer.Green,
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
+            _content.Controls.Add(_totalDurLabel); y += 28;
+
+            SmallLabel("বেছে নেওয়া ক্লিপ কাটুন (trim)", 24, y); y += 24;
+            _content.Controls.Add(new Label { Text = "শুরু (সেকেন্ড):",
+                Location = new Point(24, y), AutoSize = true });
+            _trimStart = new TextBox { Location = new Point(150, y), Width = 80, Text = "0" };
+            _trimStart.Leave += (s, e) => ApplyTrim();
+            _content.Controls.Add(_trimStart);
+            _content.Controls.Add(new Label { Text = "শেষ (0=শেষ পর্যন্ত):",
+                Location = new Point(24, y + 34), AutoSize = true });
+            _trimEnd = new TextBox { Location = new Point(180, y + 34), Width = 80, Text = "0" };
+            _trimEnd.Leave += (s, e) => ApplyTrim();
+            _content.Controls.Add(_trimEnd);
+            y += 72;
+            ActionButton("প্রিভিউ থেকে শুরু ধরুন", 24, y, 146,
+                (s, e) => TrimFromPreview(true));
+            ActionButton("প্রিভিউ থেকে শেষ ধরুন", 178, y, 146,
+                (s, e) => TrimFromPreview(false));
+            y += 48;
+            _muteCheck = OptCheck("এই ক্লিপের শব্দ বন্ধ (mute)", 24, y, false, v => {
+                var c = SelectedClip(); if (c != null) c.Mute = v;
+            }); y += 30;
+            _content.Controls.Add(new Label { Text = "ক্লিপ ঘোরানো:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _rotateCombo = OptCombo(130, y, 120,
+                new[] { "ঘোরানো নয়", "90°", "180°", "270°" }, 0, idx => {
+                    var c = SelectedClip();
+                    if (c != null) c.Rotate = idx * 90;
+                });
+            y += 38;
+
+            SmallLabel("শব্দ ও ছবি", 24, y); y += 24;
+            _content.Controls.Add(new Label { Text = "ফ্রেম:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _fillCombo = OptCombo(80, y, 244,
+                new[] { "ফ্রেম ভরিয়ে (crop)", "পুরোটা দেখিয়ে (কালো বার)" },
+                _videoOpt.Fill ? 0 : 1, idx => _videoOpt.Fill = idx == 0);
+            y += 36;
+            _content.Controls.Add(new Label { Text = "Volume:",
+                Location = new Point(24, y + 4), AutoSize = true });
+            _volumeBar = new TrackBar { Location = new Point(90, y), Width = 234,
+                Minimum = 0, Maximum = 150, Value = (int)(_videoOpt.Volume * 100),
+                TickStyle = TickStyle.None };
+            _volumeBar.Scroll += (s, e) => _videoOpt.Volume = _volumeBar.Value / 100.0;
+            _content.Controls.Add(_volumeBar); y += 40;
+            _loudnormCheck = OptCheck("অডিও পরিষ্কার (loudnorm)", 24, y,
+                _videoOpt.Loudnorm, v => _videoOpt.Loudnorm = v); y += 30;
+            _fadeCheck = OptCheck("শুরু-শেষে fade", 24, y,
+                _videoOpt.Fade, v => _videoOpt.Fade = v); y += 30;
+
+            SmallLabel("অ্যানিমেশন ও লোগো", 24, y); y += 24;
+            _animCheck = OptCheck("এলিমেন্ট + লোগো অ্যানিমেশন (ঘূর্ণন/ঝলক)", 24, y,
+                _videoOpt.Animation, v => _videoOpt.Animation = v); y += 30;
+            _logoCheck = OptCheck("লোগো দেখান", 24, y,
+                _videoOpt.LogoOn, v => { _videoOpt.LogoOn = v; RefreshPreview(); }); y += 32;
+            _content.Controls.Add(new Label { Text = "লোগোর জায়গা:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _logoPosCombo = OptCombo(130, y, 90, new[] { "ডানে", "বামে" },
+                _videoOpt.LogoPos, idx => { _videoOpt.LogoPos = idx; RefreshPreview(); });
+            _logoSizeCombo = OptCombo(228, y, 96, new[] { "ছোট", "মাঝারি", "বড়" },
+                _videoOpt.LogoSize, idx => { _videoOpt.LogoSize = idx; RefreshPreview(); });
+            y += 40;
+
+            var spec = VideoDesigns.Spec(_type.Id);
+            if (spec.TitleOutro) {
+                SmallLabel("টাইটেল কার্ড ও আউট্রো (সেকেন্ড)", 24, y); y += 24;
+                _content.Controls.Add(new Label { Text = "টাইটেল:",
+                    Location = new Point(24, y + 3), AutoSize = true });
+                _titleDurBox = new TextBox { Location = new Point(90, y), Width = 60,
+                    Text = _videoOpt.TitleDur.ToString("0.###") };
+                _titleDurBox.Leave += (s, e) => {
+                    double v; if (double.TryParse(_titleDurBox.Text, out v))
+                        _videoOpt.TitleDur = Math.Max(0, Math.Min(10, v));
+                    UpdateTotalDuration();
+                };
+                _content.Controls.Add(_titleDurBox);
+                _content.Controls.Add(new Label { Text = "আউট্রো:",
+                    Location = new Point(170, y + 3), AutoSize = true });
+                _outroDurBox = new TextBox { Location = new Point(232, y), Width = 60,
+                    Text = _videoOpt.OutroDur.ToString("0.###") };
+                _outroDurBox.Leave += (s, e) => {
+                    double v; if (double.TryParse(_outroDurBox.Text, out v))
+                        _videoOpt.OutroDur = Math.Max(0, Math.Min(10, v));
+                    UpdateTotalDuration();
+                };
+                _content.Controls.Add(_outroDurBox);
+                y += 40;
+            }
+            if (_type.Id == "video-wide") {
+                SmallLabel("লোয়ার থার্ডের সময় (ফুটেজ শুরুর পর থেকে সেকেন্ড)", 24, y); y += 24;
+                _content.Controls.Add(new Label { Text = "শুরু:",
+                    Location = new Point(24, y + 3), AutoSize = true });
+                _lowerStartBox = new TextBox { Location = new Point(80, y), Width = 60,
+                    Text = _videoOpt.LowerStart.ToString("0.###") };
+                _lowerStartBox.Leave += (s, e) => {
+                    double v; if (double.TryParse(_lowerStartBox.Text, out v))
+                        _videoOpt.LowerStart = Math.Max(0, v);
+                };
+                _content.Controls.Add(_lowerStartBox);
+                _content.Controls.Add(new Label { Text = "কতক্ষণ:",
+                    Location = new Point(160, y + 3), AutoSize = true });
+                _lowerDurBox = new TextBox { Location = new Point(228, y), Width = 60,
+                    Text = _videoOpt.LowerDur.ToString("0.###") };
+                _lowerDurBox.Leave += (s, e) => {
+                    double v; if (double.TryParse(_lowerDurBox.Text, out v))
+                        _videoOpt.LowerDur = Math.Max(1, v);
+                };
+                _content.Controls.Add(_lowerDurBox);
+                y += 40;
+            }
+
+            SmallLabel("এক্সপোর্ট", 24, y); y += 24;
+            _content.Controls.Add(new Label { Text = "মান:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _qualityCombo = OptCombo(70, y, 254,
+                new[] { "ছোট আপলোড (দ্রুত, কম MB)", "সাধারণ (সুপারিশ)", "উচ্চ মান" },
+                _videoOpt.Quality, idx => _videoOpt.Quality = idx);
+            y += 40;
+            _exportBtn = ActionButton("MP4 Export করুন", 24, y, 190,
+                (s, e) => ExportVideo(), primary: true);
+            _cancelBtn = ActionButton("বাতিল", 222, y, 102, (s, e) => CancelExport());
+            _cancelBtn.Enabled = false;
+            y += 46;
+            _progress = new ProgressBar { Location = new Point(24, y), Width = 300, Height = 20 };
+            _content.Controls.Add(_progress); y += 26;
+            _etaLabel = new Label { Location = new Point(24, y), Width = 300, Height = 40,
+                ForeColor = Renderer.Green, Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
+            _content.Controls.Add(_etaLabel); y += 44;
+            _openFolderBtn = ActionButton("তৈরি ভিডিওর ফোল্ডার খুলুন", 24, y, 300,
+                (s, e) => {
+                    if (_lastExportPath.Length > 0 && File.Exists(_lastExportPath))
+                        Process.Start("explorer.exe", "/select,\"" + _lastExportPath + "\"");
+                });
+            _openFolderBtn.Enabled = _lastExportPath.Length > 0;
+            y += 48;
+            RefreshClipList();
+            return y;
+        }
+
+        ClipItem SelectedClip()
+        {
+            int i = _clipList != null ? _clipList.SelectedIndex : -1;
+            return i >= 0 && i < _clips.Count ? _clips[i] : null;
+        }
+        void RefreshClipList()
+        {
+            if (_clipList == null) return;
+            int sel = _clipList.SelectedIndex;
+            _clipList.Items.Clear();
+            for (int i = 0; i < _clips.Count; i++) {
+                var c = _clips[i];
+                _clipList.Items.Add((i + 1) + ". " + Path.GetFileName(c.Path)
+                    + "  (" + FfmpegVideo.FormatClock(c.EffectiveDuration)
+                    + (c.Mute ? ", mute" : "") + ")");
+            }
+            if (_clips.Count > 0)
+                _clipList.SelectedIndex = Math.Max(0, Math.Min(sel, _clips.Count - 1));
+            UpdateTotalDuration();
+        }
+        void UpdateTotalDuration()
+        {
+            if (_totalDurLabel == null) return;
+            double main = 0;
+            foreach (var c in _clips) main += c.EffectiveDuration;
+            double total = main;
+            if (_type != null && VideoDesigns.Spec(_type.Id).TitleOutro)
+                total += _videoOpt.TitleDur + _videoOpt.OutroDur;
+            _totalDurLabel.Text = _clips.Count == 0
+                ? "কোনো ক্লিপ যোগ করা হয়নি"
+                : "মোট দৈর্ঘ্য: " + FfmpegVideo.FormatClock(total)
+                  + " (" + BengaliDate.Digits(_clips.Count.ToString()) + "টি ক্লিপ)";
+        }
+        void SyncClipEditor()
+        {
+            var c = SelectedClip();
+            if (c == null) return;
+            if (_trimStart != null) _trimStart.Text = c.TrimStart.ToString("0.###");
+            if (_trimEnd != null) _trimEnd.Text = c.TrimEnd.ToString("0.###");
+            if (_muteCheck != null) _muteCheck.Checked = c.Mute;
+            if (_rotateCombo != null) _rotateCombo.SelectedIndex = c.Rotate / 90;
+        }
+        void ApplyTrim()
+        {
+            var c = SelectedClip(); if (c == null) return;
+            double v;
+            if (double.TryParse(_trimStart.Text, out v)) c.TrimStart = Math.Max(0, v);
+            if (double.TryParse(_trimEnd.Text, out v)) c.TrimEnd = Math.Max(0, v);
+            RefreshClipList();
+        }
+        void TrimFromPreview(bool isStart)
+        {
+            var c = SelectedClip();
+            if (c == null) { MessageBox.Show("আগে একটি ক্লিপ বেছে নিন।"); return; }
+            if (isStart) { c.TrimStart = Math.Round(_previewPos, 2); _trimStart.Text = c.TrimStart.ToString("0.##"); }
+            else { c.TrimEnd = Math.Round(_previewPos, 2); _trimEnd.Text = c.TrimEnd.ToString("0.##"); }
+            RefreshClipList();
+        }
+        void PickVideos()
+        {
+            using (var dlg = new OpenFileDialog {
+                Filter = "ভিডিও|*.mp4;*.mov;*.mkv;*.avi;*.webm;*.3gp;*.m4v",
+                Multiselect = true
+            }) {
+                if (dlg.ShowDialog() != DialogResult.OK) return;
+                foreach (string path in dlg.FileNames) AddClip(path);
+            }
+        }
+        void AddClip(string path)
+        {
+            var clip = new ClipItem { Path = path };
+            _clips.Add(clip);
+            RefreshClipList();
+            _clipList.SelectedIndex = _clips.Count - 1;
+            ProbeClipAsync(clip);
+        }
+        void RemoveClip()
+        {
+            int i = _clipList.SelectedIndex;
+            if (i < 0 || i >= _clips.Count) return;
+            _clips.RemoveAt(i);
+            _previewClipIndex = -1;
+            RefreshClipList();
+        }
+        void MoveClip(int dir)
+        {
+            int i = _clipList.SelectedIndex;
+            int j = i + dir;
+            if (i < 0 || j < 0 || j >= _clips.Count) return;
+            var tmp = _clips[i]; _clips[i] = _clips[j]; _clips[j] = tmp;
+            RefreshClipList();
+            _clipList.SelectedIndex = j;
+        }
+        /* Probe on a background thread — big files never hang the UI. */
+        void ProbeClipAsync(ClipItem clip)
+        {
+            var thread = new Thread(() => {
+                var probe = ProbeFile(clip.Path);
+                try {
+                    BeginInvoke((Action)(() => {
+                        clip.Duration = probe.Duration;
+                        clip.HasAudio = probe.HasAudio;
+                        if (probe.Rotation == 90 || probe.Rotation == -90)
+                            clip.Rotate = probe.Rotation == 90 ? 90 : 270;
+                        RefreshClipList();
+                        SyncClipEditor();
+                        if (_previewClipIndex == _clips.IndexOf(clip))
+                            UpdateSeekRange();
+                    }));
+                } catch { }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+        FfmpegVideo.ProbeResult ProbeFile(string path)
+        {
             try {
-                var psi = new ProcessStartInfo(FfmpegPath, FfmpegArgs.BuildProbeDuration(path)) {
+                var psi = new ProcessStartInfo(FfmpegPath,
+                    FfmpegArgs.BuildProbeDuration(path)) {
                     UseShellExecute = false, RedirectStandardError = true,
                     CreateNoWindow = true
                 };
                 using (var proc = Process.Start(psi)) {
                     string err = proc.StandardError.ReadToEnd();
-                    proc.WaitForExit(15000);
-                    _videoHasAudio = err.Contains("Audio:");
-                    int i = err.IndexOf("Duration:");
-                    if (i >= 0) {
-                        string part = err.Substring(i + 9, 12).Trim();
-                        TimeSpan ts;
-                        if (TimeSpan.TryParse(part, out ts)) _videoDuration = ts.TotalSeconds;
-                    }
+                    proc.WaitForExit(20000);
+                    return FfmpegVideo.ParseProbe(err);
                 }
-            } catch { }
-            if (_videoInfo != null)
-                _videoInfo.Text = Path.GetFileName(path) +
-                    (_videoDuration > 0 ? "  (" + _videoDuration.ToString("0") + " সেকেন্ড)" : "");
+            } catch { return new FfmpegVideo.ProbeResult(); }
+        }
+        void ProbeVideo(string path) // legacy single-video project path
+        {
+            var probe = ProbeFile(path);
+            _videoDuration = probe.Duration;
+            _videoHasAudio = probe.HasAudio;
         }
 
+        // ---------- preview player ----------
+        void BuildPreviewPanel()
+        {
+            _previewPanel = new Panel { Location = new Point(348, 52),
+                Size = new Size(560, 640), BackColor = Color.FromArgb(230, 235, 230),
+                BorderStyle = BorderStyle.FixedSingle };
+            _preview = new PictureBox { Location = new Point(0, 0),
+                Size = new Size(560, 540), SizeMode = PictureBoxSizeMode.Zoom,
+                BackColor = Color.FromArgb(230, 235, 230), Cursor = Cursors.Hand };
+            _previewPanel.Controls.Add(_preview);
+            _playBtn = new Button { Text = "▶ চালান", Location = new Point(8, 548),
+                Width = 110, Height = 38, FlatStyle = FlatStyle.Flat,
+                BackColor = Renderer.Green, ForeColor = Color.White,
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), Cursor = Cursors.Hand };
+            _playBtn.FlatAppearance.BorderColor = Renderer.Green;
+            _playBtn.Click += (s, e) => TogglePlay();
+            _previewPanel.Controls.Add(_playBtn);
+            _seekBar = new TrackBar { Location = new Point(126, 548), Width = 300,
+                Minimum = 0, Maximum = 1000, Value = 0, TickStyle = TickStyle.None };
+            _seekBar.MouseDown += (s, e) => _seekDragging = true;
+            _seekBar.MouseUp += (s, e) => {
+                _seekDragging = false;
+                var c = PreviewClip();
+                if (c != null && c.Duration > 0)
+                    SeekPreview(_seekBar.Value / 1000.0 * c.Duration);
+            };
+            _previewPanel.Controls.Add(_seekBar);
+            _previewTimeLabel = new Label { Location = new Point(434, 556),
+                Width = 120, Height = 24, ForeColor = Renderer.Green2,
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold), Text = "০:০০ / ০:০০" };
+            _previewPanel.Controls.Add(_previewTimeLabel);
+            var note = new Label { Location = new Point(8, 596), Width = 544, Height = 36,
+                ForeColor = Color.Gray, Font = new Font("Segoe UI", 9f),
+                Text = "প্রিভিউতে বেছে নেওয়া ক্লিপ চলবে, ডিজাইনসহ আনুমানিক দেখা যাবে। " +
+                       "কাটের জায়গা ধরতে টাইমলাইন টেনে \"প্রিভিউ থেকে শুরু/শেষ ধরুন\" চাপুন।" };
+            _previewPanel.Controls.Add(note);
+            _content.Controls.Add(_previewPanel);
+            _previewTimer = new System.Windows.Forms.Timer { Interval = 250 };
+            _previewTimer.Tick += (s, e) => PreviewTick();
+            _previewTimer.Start();
+        }
+        ClipItem PreviewClip()
+        {
+            return _previewClipIndex >= 0 && _previewClipIndex < _clips.Count
+                ? _clips[_previewClipIndex] : SelectedClip();
+        }
+        void UpdateSeekRange() { PreviewTick(); }
+        void SetPreviewClip(int index)
+        {
+            if (index < 0 || index >= _clips.Count) return;
+            _previewClipIndex = index;
+            _previewPos = _clips[index].TrimStart;
+            EnsureWmp();
+            if (_wmpOk) {
+                try {
+                    _wmpOcx.GetType().InvokeMember("URL",
+                        System.Reflection.BindingFlags.SetProperty, null,
+                        _wmpOcx, new object[] { _clips[index].Path });
+                    var controls = GetProp(_wmpOcx, "controls");
+                    SetProp(controls, "currentPosition", _previewPos);
+                    CallMethod(controls, "pause");
+                } catch { _wmpOk = false; }
+            }
+            if (!_wmpOk) ExtractFramePreview();
+            PreviewTick();
+        }
+        void EnsureWmp()
+        {
+            if (_wmpHost != null || _previewPanel == null) return;
+            try {
+                var host = new WmpHost();
+                var spec = VideoDesigns.Spec(_type.Id);
+                // inset WMP into the footage area of the 560x540 preview
+                double scale = Math.Min(560.0 / spec.W, 540.0 / spec.H);
+                int pw = (int)(spec.W * scale), ph = (int)(spec.H * scale);
+                int ox = (560 - pw) / 2, oy = (540 - ph) / 2;
+                host.Location = new Point(ox + (int)(spec.FootX * scale),
+                    oy + (int)(spec.FootY * scale));
+                host.Size = new Size(Math.Max(80, (int)(spec.FootW * scale)),
+                    Math.Max(60, (int)(spec.FootH * scale)));
+                _previewPanel.Controls.Add(host);
+                host.BringToFront();
+                _wmpHost = host;
+                _wmpOcx = host.OcxObject;
+                var settings = GetProp(_wmpOcx, "settings");
+                SetProp(settings, "autoStart", false);
+                SetProp(_wmpOcx, "uiMode", "none");
+                _wmpOk = _wmpOcx != null;
+            } catch {
+                _wmpOk = false; // frame-preview fallback, never crash
+                if (_wmpHost != null) { _previewPanel.Controls.Remove(_wmpHost); _wmpHost = null; }
+            }
+        }
+        static object GetProp(object obj, string name)
+        {
+            return obj.GetType().InvokeMember(name,
+                System.Reflection.BindingFlags.GetProperty, null, obj, null);
+        }
+        static void SetProp(object obj, string name, object value)
+        {
+            obj.GetType().InvokeMember(name,
+                System.Reflection.BindingFlags.SetProperty, null, obj,
+                new[] { value });
+        }
+        static void CallMethod(object obj, string name)
+        {
+            obj.GetType().InvokeMember(name,
+                System.Reflection.BindingFlags.InvokeMethod, null, obj, null);
+        }
+        void TogglePlay()
+        {
+            var clip = PreviewClip();
+            if (clip == null) { MessageBox.Show("আগে একটি ক্লিপ যোগ করুন।"); return; }
+            if (_previewClipIndex < 0) SetPreviewClip(_clips.IndexOf(clip));
+            _previewPlaying = !_previewPlaying;
+            _playBtn.Text = _previewPlaying ? "⏸ থামান" : "▶ চালান";
+            if (_wmpOk) {
+                try {
+                    var controls = GetProp(_wmpOcx, "controls");
+                    CallMethod(controls, _previewPlaying ? "play" : "pause");
+                } catch { _wmpOk = false; }
+            }
+        }
+        void SeekPreview(double pos)
+        {
+            var clip = PreviewClip(); if (clip == null) return;
+            _previewPos = Math.Max(0, Math.Min(clip.Duration > 0 ? clip.Duration : pos, pos));
+            if (_wmpOk) {
+                try {
+                    var controls = GetProp(_wmpOcx, "controls");
+                    SetProp(controls, "currentPosition", _previewPos);
+                } catch { _wmpOk = false; }
+            }
+            if (!_wmpOk) ExtractFramePreview();
+            PreviewTick();
+        }
+        void PreviewTick()
+        {
+            if (_previewPanel == null || _type == null || _type.Module != "video") return;
+            var clip = PreviewClip();
+            if (clip == null) return;
+            if (_wmpOk) {
+                try {
+                    var controls = GetProp(_wmpOcx, "controls");
+                    _previewPos = Convert.ToDouble(GetProp(controls, "currentPosition"));
+                } catch { }
+            } else if (_previewPlaying) {
+                _previewPos += 0.5;
+                if (clip.Duration > 0 && _previewPos >= clip.Duration) {
+                    _previewPos = clip.Duration;
+                    _previewPlaying = false;
+                    if (_playBtn != null) _playBtn.Text = "▶ চালান";
+                } else ExtractFramePreview();
+            }
+            if (_previewTimeLabel != null)
+                _previewTimeLabel.Text = FfmpegVideo.FormatClock(_previewPos)
+                    + " / " + FfmpegVideo.FormatClock(clip.Duration);
+            if (_seekBar != null && !_seekDragging && clip.Duration > 0)
+                _seekBar.Value = Math.Max(0, Math.Min(1000,
+                    (int)(_previewPos / clip.Duration * 1000)));
+        }
+        /* Frame-preview fallback: extract one small frame with FFmpeg
+           (input seeking = fast even on long/large files) and composite
+           it into the design. Runs in background, UI never hangs. */
+        void ExtractFramePreview()
+        {
+            var clip = PreviewClip();
+            if (clip == null || !File.Exists(FfmpegPath)) return;
+            string path = clip.Path;
+            double pos = _previewPos;
+            var thread = new Thread(() => {
+                string tmp = Path.Combine(Path.GetTempPath(),
+                    "bj-frame-" + Guid.NewGuid().ToString("N") + ".jpg");
+                try {
+                    string args = "-y -ss " + pos.ToString("0.###",
+                        System.Globalization.CultureInfo.InvariantCulture)
+                        + " -i \"" + path + "\" -frames:v 1 -vf scale=720:-2 \""
+                        + tmp + "\"";
+                    var psi = new ProcessStartInfo(FfmpegPath, args) {
+                        UseShellExecute = false, RedirectStandardError = true,
+                        CreateNoWindow = true };
+                    using (var proc = Process.Start(psi)) {
+                        proc.StandardError.ReadToEnd();
+                        proc.WaitForExit(15000);
+                    }
+                    if (!File.Exists(tmp)) return;
+                    Image frame;
+                    using (var fs = File.OpenRead(tmp))
+                        frame = Image.FromStream(new MemoryStream(ReadAll(fs)));
+                    BeginInvoke((Action)(() => {
+                        var old = _photo;
+                        _photo = frame;
+                        RefreshPreview();
+                        if (old != null && old != frame) { /* keep: may be user photo */ }
+                    }));
+                } catch { }
+                finally { try { File.Delete(tmp); } catch { } }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+        static byte[] ReadAll(Stream s)
+        {
+            using (var ms = new MemoryStream()) { s.CopyTo(ms); return ms.ToArray(); }
+        }
+        void StopPreview()
+        {
+            _previewPlaying = false;
+            if (_previewTimer != null) { _previewTimer.Stop(); _previewTimer = null; }
+            if (_wmpOk && _wmpOcx != null) {
+                try { CallMethod(GetProp(_wmpOcx, "controls"), "stop"); } catch { }
+            }
+            _wmpHost = null; _wmpOcx = null; _wmpOk = false;
+            _previewPanel = null; _previewClipIndex = -1;
+        }
+
+        // ---------- export ----------
         void ExportVideo()
         {
-            if (_videoPath.Length == 0 || !File.Exists(_videoPath)) {
-                MessageBox.Show("আগে ভিডিও বেছে নিন।"); return;
+            if (_clips.Count == 0) {
+                MessageBox.Show("আগে অন্তত একটি ভিডিও ক্লিপ যোগ করুন।"); return;
             }
+            foreach (var c in _clips)
+                if (!File.Exists(c.Path)) {
+                    MessageBox.Show("ক্লিপ পাওয়া যাচ্ছে না:\n" + c.Path); return;
+                }
             if (!File.Exists(FfmpegPath)) {
-                MessageBox.Show("ffmpeg.exe পাওয়া যায়নি — সফটওয়্যারের ফোল্ডারে থাকতে হবে।"); return;
+                MessageBox.Show("ffmpeg.exe পাওয়া যায়নি — সফটওয়্যারের ফোল্ডারে থাকতে হবে।");
+                return;
             }
             using (var dlg = new SaveFileDialog {
                 Filter = "MP4 ভিডিও|*.mp4", InitialDirectory = SaveFolder(),
@@ -439,70 +940,144 @@ namespace BanshkhaliJamaatStudio
             }) {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
                 string output = dlg.FileName;
+                // disk-space warning (rough estimate)
+                try {
+                    var drive = new DriveInfo(Path.GetPathRoot(output));
+                    double totalSec = 0;
+                    foreach (var c in _clips) totalSec += c.EffectiveDuration;
+                    long estimate = (long)(totalSec * (_videoOpt.Quality == 0 ? 0.6 : 1.4)
+                        * 1024 * 1024);
+                    if (drive.AvailableFreeSpace < estimate * 2
+                        && MessageBox.Show("ডিস্কে জায়গা কম মনে হচ্ছে (ফাঁকা: "
+                            + (drive.AvailableFreeSpace / 1048576) + " MB)। তবুও শুরু করবেন?",
+                            "ডিস্কে জায়গা কম", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                        return;
+                } catch { }
                 var input = CurrentInput();
+                input.LogoPos = _videoOpt.LogoPos;
+                input.LogoSize = _videoOpt.LogoSize;
                 string typeId = _type.Id;
-                double ts = 0, te = 0;
-                double.TryParse(_trimStart.Text, out ts);
-                double.TryParse(_trimEnd.Text, out te);
-                bool small = _smallUpload.Checked;
+                var plan = new VideoExportPlan {
+                    DesignId = typeId, OutputPath = output,
+                    Opt = CloneOptions(_videoOpt)
+                };
+                foreach (var c in _clips) plan.Clips.Add(c.Clone());
+                double total = Math.Max(0.1, plan.TotalDuration);
                 _exportBtn.Enabled = false; _cancelBtn.Enabled = true;
+                _exportCancelled = false;
                 _progress.Value = 0;
+                _etaLabel.Text = "এক্সপোর্ট শুরু হচ্ছে…";
                 var thread = new Thread(() => {
-                    string overlayPath = Path.Combine(Path.GetTempPath(),
-                        "bj-overlay-" + Guid.NewGuid().ToString("N") + ".png");
+                    string layerDir = Path.Combine(Path.GetTempPath(),
+                        "bj-layers-" + Guid.NewGuid().ToString("N"));
+                    var errTail = new List<string>();
                     try {
-                        using (var overlay = typeId == "video-vertical"
-                            ? Renderer.VideoVertical(input, true)
-                            : Renderer.VideoSquare(input, true))
-                            overlay.Save(overlayPath, System.Drawing.Imaging.ImageFormat.Png);
-                        int ow, oh, fx, fy, fw, fh;
-                        Renderer.FootageArea(typeId, out ow, out oh, out fx, out fy, out fw, out fh);
-                        string args = FfmpegArgs.BuildVideoExport(_videoPath, overlayPath, output,
-                            ow, oh, fx, fy, fw, fh, ts, te, _videoHasAudio, small);
-                        double total = (te > ts + 0.1 ? te - ts
-                            : Math.Max(1, _videoDuration - ts));
+                        Directory.CreateDirectory(layerDir);
+                        foreach (var layer in Renderer.VideoLayers(typeId, input)) {
+                            string p = Path.Combine(layerDir, layer.Kind + ".png");
+                            layer.Image.Save(p, System.Drawing.Imaging.ImageFormat.Png);
+                            plan.Layers.Add(new LayerFile(layer.Kind, p, layer.X,
+                                layer.Y, layer.Image.Width, layer.Image.Height));
+                            layer.Image.Dispose();
+                        }
+                        string args = FfmpegVideo.BuildExport(plan);
                         var psi = new ProcessStartInfo(FfmpegPath, args) {
-                            UseShellExecute = false, RedirectStandardError = true,
-                            CreateNoWindow = true
-                        };
+                            UseShellExecute = false, RedirectStandardOutput = true,
+                            RedirectStandardError = true, CreateNoWindow = true };
                         _ffmpegProc = Process.Start(psi);
-                        string line;
-                        while ((line = _ffmpegProc.StandardError.ReadLine()) != null) {
-                            int ti = line.IndexOf("time=");
-                            if (ti >= 0) {
-                                string part = line.Substring(ti + 5, Math.Min(11, line.Length - ti - 5)).Trim();
-                                TimeSpan cur;
-                                if (TimeSpan.TryParse(part, out cur)) {
-                                    int pct = (int)Math.Min(100, cur.TotalSeconds / total * 100);
-                                    BeginInvoke((Action)(() => _progress.Value = Math.Max(0, pct)));
+                        var errThread = new Thread(() => {
+                            try {
+                                string line;
+                                while ((line = _ffmpegProc.StandardError.ReadLine()) != null) {
+                                    lock (errTail) {
+                                        errTail.Add(line);
+                                        if (errTail.Count > 30) errTail.RemoveAt(0);
+                                    }
                                 }
-                            }
+                            } catch { }
+                        });
+                        errThread.IsBackground = true;
+                        errThread.Start();
+                        var state = new FfmpegVideo.ProgressState();
+                        var started = DateTime.Now;
+                        string pline;
+                        while ((pline = _ffmpegProc.StandardOutput.ReadLine()) != null) {
+                            if (!FfmpegVideo.ParseProgressLine(pline, state)) continue;
+                            int pct = (int)state.Percent(total);
+                            double eta = state.EtaSec(total);
+                            string etaText = FfmpegVideo.FormatEta(eta)
+                                + "\nঅগ্রগতি: " + BengaliDate.Digits(pct.ToString()) + "% ("
+                                + FfmpegVideo.FormatClock(state.OutTimeSec) + " / "
+                                + FfmpegVideo.FormatClock(total) + ")";
+                            BeginInvoke((Action)(() => {
+                                _progress.Value = Math.Max(0, Math.Min(100, pct));
+                                _etaLabel.Text = etaText;
+                            }));
                         }
                         _ffmpegProc.WaitForExit();
                         int code = _ffmpegProc.ExitCode;
+                        bool cancelled = _exportCancelled;
                         BeginInvoke((Action)(() => {
                             _exportBtn.Enabled = true; _cancelBtn.Enabled = false;
-                            _progress.Value = code == 0 ? 100 : 0;
-                            MessageBox.Show(code == 0
-                                ? "ভিডিও তৈরি হয়েছে:\n" + output
-                                : "ভিডিও তৈরি হয়নি (বাতিল বা ত্রুটি)। আবার চেষ্টা করুন।");
+                            if (code == 0 && !cancelled) {
+                                _progress.Value = 100;
+                                _etaLabel.Text = "সম্পন্ন হয়েছে।";
+                                _lastExportPath = output;
+                                _openFolderBtn.Enabled = true;
+                                MessageBox.Show("ভিডিও তৈরি হয়েছে:\n" + output);
+                            } else {
+                                _progress.Value = 0;
+                                _etaLabel.Text = cancelled ? "বাতিল করা হয়েছে।"
+                                    : "এক্সপোর্ট হয়নি, আবার চেষ্টা করুন।";
+                                try { if (File.Exists(output)) File.Delete(output); }
+                                catch { }
+                                if (!cancelled) {
+                                    string tail;
+                                    lock (errTail)
+                                        tail = string.Join("\n", errTail.ToArray());
+                                    MessageBox.Show("ভিডিও তৈরি হয়নি।\n" + tail);
+                                }
+                            }
                         }));
                     } catch (Exception ex) {
                         BeginInvoke((Action)(() => {
                             _exportBtn.Enabled = true; _cancelBtn.Enabled = false;
+                            _etaLabel.Text = "ত্রুটি হয়েছে।";
                             MessageBox.Show("ত্রুটি: " + ex.Message);
                         }));
                     } finally {
-                        try { File.Delete(overlayPath); } catch { }
+                        try { Directory.Delete(layerDir, true); } catch { }
                     }
                 });
                 thread.IsBackground = true;
                 thread.Start();
             }
         }
+        static VideoOptionsData CloneOptions(VideoOptionsData o)
+        {
+            return new VideoOptionsData {
+                Fill = o.Fill, Volume = o.Volume, Loudnorm = o.Loudnorm,
+                Fade = o.Fade, Animation = o.Animation, LogoOn = o.LogoOn,
+                LogoPos = o.LogoPos, LogoSize = o.LogoSize, Quality = o.Quality,
+                TitleDur = o.TitleDur, OutroDur = o.OutroDur,
+                LowerStart = o.LowerStart, LowerDur = o.LowerDur };
+        }
         void CancelExport()
         {
-            try { if (_ffmpegProc != null && !_ffmpegProc.HasExited) _ffmpegProc.Kill(); } catch { }
+            _exportCancelled = true;
+            try {
+                if (_ffmpegProc != null && !_ffmpegProc.HasExited) _ffmpegProc.Kill();
+            } catch { }
         }
     }
+
+    /* Windows Media Player ActiveX host (late-bound, no interop assembly
+       needed). If creation fails on a PC, the maker falls back to
+       FFmpeg frame preview — never crashes. */
+    public class WmpHost : AxHost
+    {
+        public WmpHost() : base("6BF52A52-394A-11D3-B153-00C04FBBEF6E") { }
+        public object OcxObject { get { return GetOcx(); } }
+    }
+
 }

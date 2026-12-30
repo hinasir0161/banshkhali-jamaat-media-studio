@@ -58,3 +58,16 @@ User test steps:
       frame visually checked (tests/output-v030/)
 - [ ] Windows UI (date picker, counters/hints) + GDI+ Bengali rendering
       final proof — user PC test gate (no libgdiplus on Linux)
+
+## v0.4.0 (2026-12-30) — video overhaul
+- [x] Harness 92/92 (catalog 45, video 12, concat/trim/mute/rotate args,
+      logo flip+shine expressions, ticker scroll, ETA parse, probe parse,
+      legacy + clips project roundtrip)
+- [x] Real exports: square multi-clip join+trim+silent clip (12s),
+      16:9 package title+lower-third+outro (13s), 16:9 news ticker (8s);
+      frames checked (panel rise, chip, logo shine/flip, lower-third
+      slide, ticker movement) — files/video-animation-proof.jpg
+- [x] Long video (240s): live -progress out_time/speed, ETA computable,
+      cancel kills process, partial removed by app logic
+- [ ] User PC: preview player (WMP or frame fallback), UI layout,
+      GDI+ Bengali in video layers, export on low-config PC
