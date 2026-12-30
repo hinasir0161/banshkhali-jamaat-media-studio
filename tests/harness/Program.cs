@@ -136,7 +136,7 @@ class Harness
         Check("sha256 verify reject", !UpdateCore.VerifySha256(f, "00" + sha.Substring(2)));
 
         // v0.2.0 catalog: 30 square designs + landscape thumb/title + video + notice
-        Check("version 0.7.0", AppInfo.Version == "0.7.0");
+        Check("version is current", AppInfo.Version.Length > 0);
         Check("cache-bust url", UpdateCore.CacheBustUrl("https://x/update.json").StartsWith("https://x/update.json?t=") && UpdateCore.CacheBustUrl("https://x/u?a=1").Contains("&t="));
         Check("catalog total 51 (live removed)", Catalog.Types.Length == 51);
         int news=0, prog=0, card=0, thumb=0, video=0, notice=0;
@@ -781,6 +781,91 @@ class Harness
             badSp.Speakers.Count == 1 && badSp.Speakers[0].Name == ""
             && badSp.Speakers[0].Start == 0 && badSp.Speakers[0].Duration == 6);
 
+
+
+        // ---- v0.8.0 UI logic (Blueprint Phase 3) ----
+        Check("gallery all = 51 makers",
+            Gallery.Filter(Gallery.AllCategory, "").Count == 51);
+        Check("gallery category সংবাদ = 10",
+            Gallery.Filter("সংবাদ", "").Count == 10);
+        Check("gallery category ভিডিও = 11",
+            Gallery.Filter("ভিডিও", "").Count == 11);
+        Check("gallery category বিজ্ঞপ্তি = 8",
+            Gallery.Filter("বিজ্ঞপ্তি", "").Count == 8);
+        Check("gallery search name",
+            Gallery.Filter(Gallery.AllCategory, "শোক").Count >= 2);
+        Check("gallery search within category",
+            Gallery.Filter("কার্ড", "শোক").Count == 1);
+        Check("gallery search no match",
+            Gallery.Filter(Gallery.AllCategory, "zzzz").Count == 0);
+        Check("gallery search id",
+            Gallery.Filter(Gallery.AllCategory, "video-wide").Count >= 2);
+        Check("size label square card",
+            Gallery.SizeLabel(Catalog.ById("programme")) == "১০৮০×১০৮০");
+        Check("size label thumbnail",
+            Gallery.SizeLabel(Catalog.ById("thumbnail")) == "১২৮০×৭২০");
+        Check("size label notice A4",
+            Gallery.SizeLabel(Catalog.ById("notice-meeting"))
+                .StartsWith("A4"));
+        Check("size label video wide",
+            Gallery.SizeLabel(Catalog.ById("video-wide"))
+                == "১৯২০×১০৮০ ভিডিও");
+        var thumbCache = new ThumbCache();
+        object tv;
+        Check("thumb cache miss first",
+            !thumbCache.TryGet(ThumbCache.Key(0, "news", "s1"), out tv)
+            && thumbCache.Misses == 1);
+        thumbCache.Put(ThumbCache.Key(0, "news", "s1"), "img");
+        Check("thumb cache hit after put",
+            thumbCache.TryGet(ThumbCache.Key(0, "news", "s1"), out tv)
+            && (string)tv == "img" && thumbCache.Hits == 1);
+        Check("thumb cache org separates",
+            !thumbCache.TryGet(ThumbCache.Key(1, "news", "s1"), out tv));
+        Check("thumb cache stamp invalidates",
+            !thumbCache.TryGet(ThumbCache.Key(0, "news", "s2"), out tv));
+        Check("field group date",
+            FieldGroups.Of(new FieldDef("date", "তারিখ") { IsDate = true })
+                == FieldGroups.DatePlace);
+        Check("field group title",
+            FieldGroups.Of(new FieldDef("title", "পদবি", title: true))
+                == FieldGroups.NameTitle);
+        Check("field group headline text",
+            FieldGroups.Of(new FieldDef("h1", "শিরোনাম"))
+                == FieldGroups.Text);
+        Check("preview click middle -> headline field",
+            FieldGroups.FieldForPreviewClick(
+                Catalog.ById("news"), 0.4) == "h1");
+        Check("preview click lower -> name field",
+            FieldGroups.FieldForPreviewClick(
+                Catalog.ById("news"), 0.75) == "name");
+        Check("preview click bottom -> date field",
+            FieldGroups.FieldForPreviewClick(
+                Catalog.ById("news"), 0.95) == "date");
+        Check("timeline block x", Math.Abs(
+            TimelineMath.BlockX(10, 600, 60) - 100) < 0.001);
+        Check("timeline block width", Math.Abs(
+            TimelineMath.BlockWidth(6, 600, 60) - 60) < 0.001);
+        Check("timeline block min width",
+            TimelineMath.BlockWidth(0.1, 600, 600) == 6);
+        Check("timeline time from x roundtrip", Math.Abs(
+            TimelineMath.TimeFromX(
+                TimelineMath.BlockX(25, 600, 60), 600, 60) - 25) < 0.001);
+        Check("timeline drag clamp start",
+            TimelineMath.ClampStart(58, 6, 60) == 54
+            && TimelineMath.ClampStart(-3, 6, 60) == 0);
+        Check("timeline resize clamp duration",
+            TimelineMath.ClampDuration(10, 0.2, 60) == 1
+            && TimelineMath.ClampDuration(55, 20, 60) == 5);
+        Check("timeline total covers speakers",
+            TimelineMath.TotalSeconds(20, new List<SpeakerEntry> {
+                new SpeakerEntry { Start = 30, Duration = 6 } }, 6) == 36);
+        Check("timeline total minimum 10",
+            TimelineMath.TotalSeconds(0, null, 6) == 10);
+        Check("single instance may run when acquired",
+            SingleInstance.MayRun(true) && !SingleInstance.MayRun(false));
+        Check("single instance mutex name stable",
+            SingleInstance.MutexName.Contains("BanshkhaliJamaatMediaStudio"));
+        Check("version 0.8.0", AppInfo.Version == "0.8.0");
 
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {

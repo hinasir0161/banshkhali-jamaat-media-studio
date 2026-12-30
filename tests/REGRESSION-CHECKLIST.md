@@ -102,3 +102,24 @@ User test steps:
       panel — files/video-timing-proof.jpg visually checked
 - [ ] User PC: Windows UI speaker editor, GDI+ Bengali speaker bars,
       WMP preview timing approximation, export on low-config PC
+
+## v0.8.0 (2026-12-30) — Blueprint Phase 3: UI/UX overhaul
+- [x] Build 0 warnings/0 errors; exe PE32 x86; ffmpeg.exe PE32 x86
+- [x] Harness 197/197 (all 164 v0.7.0 checks + 33 UI-logic: gallery
+      category counts/search, size labels, thumbnail cache hit/miss/
+      org/stamp invalidation, field groups, preview-click field zones,
+      timeline block x/width/min-width/roundtrip/drag+resize clamps/
+      total, single-instance decision, version 0.8.0)
+- [x] Real video export smoke via app filtergraph (tests/output-v080/):
+      1920x1080 H.264+AAC 36.5s, frames checked (logo bug, footage);
+      card PNG 1080x1080 dimension checked (mirror sample — C# GDI+
+      renderer is Windows-only, no libgdiplus on Linux)
+- [x] Gallery proof sheet files/ui-gallery-proof.jpg (mirror samples
+      in the new gallery card layout; in-app thumbnails render from
+      Renderer.Render with demo placeholder content, lazily + cached)
+- [x] ZIP contents verified (exe, config with DpiAwareness, ffmpeg,
+      licences, Bengali readme v0.8.0); update.json SHA-256 real
+- [ ] User PC: WinForms layout at 100%/125%/150% scaling, gallery
+      thumbnail generation speed on low-config PC, timeline drag,
+      WMP preview inset after resize, single-instance warning,
+      unsaved-changes prompt, Ctrl+S/Ctrl+E

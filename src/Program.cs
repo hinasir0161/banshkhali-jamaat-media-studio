@@ -30,9 +30,40 @@ namespace BanshkhaliJamaatStudio
             } catch { }
         }
 
+        static Mutex _instanceMutex;
+        /* Released just before the update restart launches the new
+           exe, so the fresh copy never trips the guard. */
+        internal static void ReleaseSingleInstance()
+        {
+            try {
+                if (_instanceMutex != null) {
+                    _instanceMutex.ReleaseMutex();
+                    _instanceMutex.Dispose();
+                    _instanceMutex = null;
+                }
+            } catch { }
+        }
+
         [STAThread]
         static void Main()
         {
+            // single instance (v0.8.0): a second launch warns in
+            // Bengali instead of opening a duplicate window. The short
+            // wait covers the update-restart race.
+            bool acquired = false;
+            try {
+                _instanceMutex = new Mutex(false, SingleInstance.MutexName);
+                acquired = _instanceMutex.WaitOne(SingleInstance.WaitMs);
+            } catch { acquired = true; } // never block on guard failure
+            if (!SingleInstance.MayRun(acquired)) {
+                MessageBox.Show(
+                    "সফটওয়্যারটি ইতিমধ্যে খোলা আছে।\n"
+                    + "আগের জানালাটি ব্যবহার করুন — দুটি কপি একসঙ্গে চললে "
+                    + "সেভ করা তথ্য গণ্ডগোল হতে পারে।",
+                    "ইতিমধ্যে খোলা আছে", MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetUnhandledExceptionMode(
@@ -119,10 +150,24 @@ namespace BanshkhaliJamaatStudio
         public MainForm()
         {
             Text = "Banshkhali Jamaat Media Studio v" + AppInfo.Version;
-            Width = 1180; Height = 760;
-            MinimumSize = new Size(980, 640);
+            Width = 1280; Height = 800;
+            MinimumSize = new Size(1024, 640);
             Font = new Font("Segoe UI", 10f);
-            BackColor = Color.FromArgb(244, 246, 244);
+            BackColor = Renderer.Paper;
+            AutoScaleMode = AutoScaleMode.Dpi;
+            KeyPreview = true;
+            KeyDown += (sender, e) => {
+                if (!e.Control || _type == null) return;
+                if (e.KeyCode == Keys.S) {
+                    e.SuppressKeyPress = true;
+                    SaveProject();
+                } else if (e.KeyCode == Keys.E) {
+                    e.SuppressKeyPress = true;
+                    if (_type.Module == "video") ExportVideo();
+                    else if (_type.Module == "notice") ExportNoticePdf();
+                    else ExportImage(".png");
+                }
+            };
             _settings = IniFile.Load(SettingsPath);
             _titles = TitleStore.LoadOrSeed(TitlesPath);
             int.TryParse(IniFile.Get(_settings, "DefaultOrg", "0"), out _org);
@@ -135,7 +180,9 @@ namespace BanshkhaliJamaatStudio
                     e.Cancel = true;
                     MessageBox.Show("ভিডিও এক্সপোর্ট চলছে। আগে এক্সপোর্ট শেষ হতে দিন "
                         + "অথবা \"বাতিল\" চাপুন, তারপর সফটওয়্যার বন্ধ করুন।");
+                    return;
                 }
+                if (!ConfirmLeave()) e.Cancel = true;
             };
             string recovery = JsonStore.TakeRecoveryMessage();
             if (!string.IsNullOrEmpty(recovery))
@@ -156,11 +203,7 @@ namespace BanshkhaliJamaatStudio
             if (_nav != null) _nav.Enabled = !locked;
             if (locked) {
                 _exportLockedControls.Clear();
-                foreach (Control c in _content.Controls) {
-                    if (c == keepEnabled || !c.Enabled) continue;
-                    c.Enabled = false;
-                    _exportLockedControls.Add(c);
-                }
+                LockControlsRecursive(_content, keepEnabled);
                 if (_previewTimer != null) _previewTimer.Stop();
                 if (_wmpOk && _wmpOcx != null) {
                     try {
@@ -175,6 +218,17 @@ namespace BanshkhaliJamaatStudio
                 _exportLockedControls.Clear();
                 if (_previewTimer != null && _previewPanel != null)
                     _previewTimer.Start();
+            }
+        }
+        void LockControlsRecursive(Control parent, Control keepEnabled)
+        {
+            foreach (Control c in parent.Controls) {
+                if (c == keepEnabled) continue;
+                if (c.HasChildren) LockControlsRecursive(c, keepEnabled);
+                else if (c.Enabled) {
+                    c.Enabled = false;
+                    _exportLockedControls.Add(c);
+                }
             }
         }
         /* BeginInvoke that never throws if the form is closing. */
@@ -248,7 +302,7 @@ namespace BanshkhaliJamaatStudio
             }
         }
 
-        Button NavButton(string text, EventHandler onClick)
+        Button NavButton(string key, string text, EventHandler onClick)
         {
             var b = new Button {
                 Text = text, Dock = DockStyle.Top, Height = 42,
@@ -258,20 +312,23 @@ namespace BanshkhaliJamaatStudio
             };
             b.FlatAppearance.BorderSize = 0;
             b.Click += onClick;
+            _navButtons[key] = b;
             return b;
         }
 
         void BuildShell()
         {
-            _nav = new Panel { Dock = DockStyle.Left, Width = 230, BackColor = Renderer.Green };
+            _nav = new Panel { Dock = DockStyle.Left, Width = 216, BackColor = Renderer.Green };
             var title = new Label {
                 Text = "বাঁশখালী জামায়াত\nমিডিয়া স্টুডিও", Dock = DockStyle.Top, Height = 74,
                 ForeColor = Color.White, Font = new Font("Segoe UI", 15f, FontStyle.Bold),
                 TextAlign = ContentAlignment.MiddleCenter
             };
             _orgLabel = new Label {
-                Dock = DockStyle.Top, Height = 30, ForeColor = Renderer.Gold,
-                Font = new Font("Segoe UI", 9.5f), TextAlign = ContentAlignment.MiddleCenter
+                Dock = DockStyle.Top, Height = 24, ForeColor = Renderer.Gold,
+                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter,
+                Text = "সংগঠন বেছে নিন"
             };
             _orgCombo = new ComboBox {
                 Dock = DockStyle.Top, DropDownStyle = ComboBoxStyle.DropDownList, Height = 30
@@ -286,8 +343,8 @@ namespace BanshkhaliJamaatStudio
                 }
                 _org = _orgCombo.SelectedIndex;
                 _settings["DefaultOrg"] = _org.ToString(); SaveSettings();
-                _orgLabel.Text = Orgs.Names[_org];
                 if (_type != null) { BuildMaker(_type, keepFields: true); }
+                else if (!_onSettings) { ShowHome(); }
                 else if (_onSettings) {
                     // rebuild so the title list always matches the org (C-03),
                     // keeping unsaved settings edits
@@ -295,21 +352,21 @@ namespace BanshkhaliJamaatStudio
                     ShowSettings();
                 }
             };
-            _orgLabel.Text = Orgs.Names[_org];
             var version = new Label {
                 Text = "v" + AppInfo.Version, Dock = DockStyle.Bottom, Height = 26,
                 ForeColor = Color.FromArgb(190, 220, 200), TextAlign = ContentAlignment.MiddleCenter
             };
             _nav.Controls.Add(version);
-            _nav.Controls.Add(NavButton("⚙  Settings", (s, e) => ShowSettings()));
-            _nav.Controls.Add(NavButton("📄  A4 বিজ্ঞপ্তি", (s, e) => BuildMaker(Catalog.ById("notice-meeting"))));
-            _nav.Controls.Add(NavButton("🎬  ভিডিও", (s, e) => BuildMaker(Catalog.ById("video-square"))));
-            _nav.Controls.Add(NavButton("🖼  ফটোকার্ড", (s, e) => BuildMaker(Catalog.ById("programme"))));
-            _nav.Controls.Add(NavButton("🏠  হোম", (s, e) => ShowHome()));
+            _nav.Controls.Add(NavButton("settings", "⚙  Settings", (s, e) => ShowSettings()));
+            _nav.Controls.Add(NavButton("notice", "📄  A4 বিজ্ঞপ্তি", (s, e) => BuildMaker(Catalog.ById("notice-meeting"))));
+            _nav.Controls.Add(NavButton("video", "🎬  ভিডিও", (s, e) => BuildMaker(Catalog.ById("video-square"))));
+            _nav.Controls.Add(NavButton("card", "🖼  ফটোকার্ড", (s, e) => BuildMaker(Catalog.ById("programme"))));
+            _nav.Controls.Add(NavButton("home", "🏠  হোম", (s, e) => ShowHome()));
             _nav.Controls.Add(_orgCombo);
             _nav.Controls.Add(_orgLabel);
             _nav.Controls.Add(title);
-            _content = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
+            _content = new Panel { Dock = DockStyle.Fill, AutoScroll = true,
+                BackColor = Renderer.Paper };
             Controls.Add(_content);
             Controls.Add(_nav);
         }
@@ -317,6 +374,13 @@ namespace BanshkhaliJamaatStudio
         void ClearContent()
         {
             StopPreview();
+            _thumbGeneration++; // cancel stale gallery renders
+            if (_debounceTimer != null) _debounceTimer.Stop();
+            _fieldHost = null; _centreHost = null;
+            _exportHost = null; _headerHost = null; _timeline = null;
+            _headerExportBtn = null; _headerCancelBtn = null; _headerEtaLabel = null;
+            _headerProgress = null;
+            _content.AutoScroll = true;
             _onSettings = false;
             _settingsBoxes = null; _settingsSizeCombo = null;
             _type = null;
@@ -343,71 +407,9 @@ namespace BanshkhaliJamaatStudio
             };
             b.FlatAppearance.BorderColor = Renderer.Green;
             b.Click += onClick;
-            _content.Controls.Add(b);
+            Host.Controls.Add(b);
             return b;
         }
 
-        void ShowHome()
-        {
-            if (BlockedByExport()) return;
-            ClearContent();
-            Heading("হোম — " + Orgs.Names[_org], 18);
-            var info = new Label {
-                Text = "কেন্দ্রীয় অফিসিয়াল স্টাইলে ৩০টি বর্গ ডিজাইন (সংবাদ, কর্মসূচি, কার্ড, থাম্বনেইল), ভিডিও ও বিজ্ঞপ্তি বানান। " +
-                       "বাম দিক থেকে সংগঠন বেছে নিন, তারপর ডিজাইন বেছে নিন।",
-                Location = new Point(24, 58), Width = 860, Height = 40
-            };
-            _content.Controls.Add(info);
-            int y = 112;
-            foreach (string group in Catalog.Groups) {
-                var h = new Label {
-                    Text = group,
-                    Location = new Point(24, y), AutoSize = true,
-                    Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = Renderer.Green2
-                };
-                _content.Controls.Add(h); y += 34;
-                int x = 24;
-                foreach (var t in Catalog.Types) {
-                    if (t.Group != group) continue;
-                    var captured = t;
-                    var b = new Button {
-                        Text = t.Name, Location = new Point(x, y), Width = 196, Height = 56,
-                        FlatStyle = FlatStyle.Flat, BackColor = Color.White,
-                        ForeColor = Renderer.Green, Cursor = Cursors.Hand,
-                        Font = new Font("Segoe UI", 10.5f)
-                    };
-                    b.FlatAppearance.BorderColor = Renderer.Gold;
-                    b.Click += (s2, e) => BuildMaker(captured);
-                    _content.Controls.Add(b);
-                    x += 208;
-                    if (x > 860) { x = 24; y += 66; }
-                }
-                y += 78;
-            }
-            var rh = new Label {
-                Text = "সাম্প্রতিক প্রজেক্ট", Location = new Point(24, y), AutoSize = true,
-                Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = Renderer.Green2
-            };
-            _content.Controls.Add(rh); y += 34;
-            var recents = RecentStore.List(RecentPath);
-            if (recents.Count == 0) {
-                _content.Controls.Add(new Label {
-                    Text = "এখনো কোনো প্রজেক্ট সেভ করা হয়নি।", Location = new Point(24, y), AutoSize = true
-                });
-            }
-            foreach (var r in recents) {
-                var captured = r;
-                var b = new Button {
-                    Text = (r.Label ?? "") + "   (" + (r.When ?? "") + ")",
-                    Location = new Point(24, y), Width = 640, Height = 34,
-                    FlatStyle = FlatStyle.Flat, BackColor = Color.White,
-                    TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand
-                };
-                b.FlatAppearance.BorderColor = Color.LightGray;
-                b.Click += (s, e) => OpenProject(captured.Path);
-                _content.Controls.Add(b);
-                y += 42;
-            }
-        }
     }
 }

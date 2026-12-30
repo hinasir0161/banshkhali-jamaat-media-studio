@@ -6,6 +6,24 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.8.0 (Blueprint Phase 3 — UI/UX overhaul, designs/timing
+unchanged): home template gallery (category tabs সব/সংবাদ/কর্মসূচি/
+কার্ড/থাম্বনেইল/ভিডিও/বিজ্ঞপ্তি, search, recent projects on top, org
+switcher on top, active menu highlighted) with real preview
+thumbnails rendered from the actual renderer with demo placeholder
+content, generated lazily one-by-one in background and cached in
+memory + data/thumbs (stamp-keyed by org/page-name/logo/version);
+maker 3-column layout (left grouped fields ছবি/লেখা/নাম-পদবি/তারিখ
+with hints/counters, centre sticky live preview — click a preview
+zone to focus its field, right export panel with size/format for
+card/notice); video timeline strip (locked logo-bug bar, headline
+block, draggable/resizable speaker blocks, clip blocks with
+drag-reorder + click-seek, audio bar, playhead) with big Export
+top-right + live %/ETA in the header; deep-green/paper/muted-gold
+theme; DPI-aware manifest + config (PerMonitorV2) + AutoScaleMode.Dpi;
+unsaved-changes prompt on leaving the maker/closing, Ctrl+S save
+project, Ctrl+E export, single-instance mutex with Bengali warning
+(released before update restart), debounced typing preview.
 Version 0.7.0 (Blueprint Phase 2 — video timing system): element
 lifetimes per blueprint table (logo bug static whole video after
 build-in, optional shine/flip at most every 30s default off; headline

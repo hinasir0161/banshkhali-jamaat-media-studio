@@ -25,8 +25,12 @@ namespace BanshkhaliJamaatStudio
         void ShowSettings()
         {
             if (BlockedByExport()) return;
+            // rebuilds from inside Settings (org/logo) keep edits and
+            // never prompt; leaving the maker prompts on unsaved work
+            if (!_onSettings && !ConfirmLeave()) return;
             ClearContent();
             _onSettings = true;
+            SetActiveNav("settings");
             Heading("Settings", 14);
             int y = 58;
             var boxes = new System.Collections.Generic.Dictionary<string, TextBox>();
@@ -322,6 +326,7 @@ namespace BanshkhaliJamaatStudio
                     UiInvoke(() => {
                         _updateBusy = false;
                         MessageBox.Show("আপডেট হয়ে গেছে। সফটওয়্যার আবার চালু হচ্ছে…");
+                        Program.ReleaseSingleInstance();
                         Process.Start(exePath);
                         Application.Exit();
                     });
