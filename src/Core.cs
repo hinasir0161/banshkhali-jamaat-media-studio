@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.1.0";
+        public const string Version = "0.1.1";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -40,8 +40,9 @@ namespace BanshkhaliJamaatStudio
         public static readonly string[] MainLine = {
             "বাংলাদেশ জামায়াতে ইসলামী", "বাংলাদেশ জামায়াতে ইসলামী", "যুব বিভাগ"
         };
-        // Default পদবি lists (titles only, from online committees 2027-2028;
-        // names/photos are never prefilled — user enters them).
+        // Default পদবি lists (titles only, full lists collected online
+        // 2026-12-30; names/photos are never prefilled — user enters them).
+        // Common options sit before the final সদস্য, which is always last.
         public static List<string> DefaultTitles(int org)
         {
             var common = new List<string> {
@@ -50,13 +51,39 @@ namespace BanshkhaliJamaatStudio
             List<string> own;
             if (org == 0) own = new List<string> {
                 "আমীর", "নায়েবে আমীর", "সেক্রেটারি", "যুগ্ম সেক্রেটারি",
-                "সাংগঠনিক সম্পাদক", "বায়তুলমাল সম্পাদক", "প্রচার সম্পাদক",
-                "শ্রম সম্পাদক", "ওলামা সম্পাদক", "শিক্ষা ও গবেষণা সম্পাদক",
-                "যুব সম্পাদক" };
+                "সহকারী সেক্রেটারি", "সাংগঠনিক সম্পাদক", "অফিস সম্পাদক",
+                "বায়তুলমাল সম্পাদক", "প্রচার সম্পাদক",
+                "সাহিত্য ও সাংস্কৃতিক সম্পাদক", "ওলামা সম্পাদক",
+                "শিক্ষা ও গবেষণা সম্পাদক", "শ্রম সম্পাদক", "যুব সম্পাদক",
+                "যুব ও ক্রীড়া সম্পাদক", "মসজিদ মিশন ও মানবসম্পদ সম্পাদক",
+                "শিল্প ও বাণিজ্য সম্পাদক", "কর্মপরিষদ সদস্য" };
             else if (org == 1) own = new List<string> {
-                "আমীর", "নায়েবে আমীর", "সেক্রেটারি", "সহকারী সেক্রেটারি" };
-            else own = new List<string> { "সভাপতি", "সাংস্কৃতিক সম্পাদক" };
+                "আমীর", "নায়েবে আমীর", "সেক্রেটারি", "সহকারী সেক্রেটারি",
+                "সাংগঠনিক সম্পাদক", "অফিস সম্পাদক", "বায়তুলমাল সম্পাদক",
+                "প্রচার সম্পাদক", "সাহিত্য ও সাংস্কৃতিক সম্পাদক",
+                "ওলামা সম্পাদক", "শিক্ষা ও গবেষণা সম্পাদক", "শ্রম সম্পাদক",
+                "যুব সম্পাদক", "যুব ও ক্রীড়া সম্পাদক",
+                "মসজিদ মিশন ও মানবসম্পদ সম্পাদক",
+                "শিল্প ও বাণিজ্য সম্পাদক", "কর্মপরিষদ সদস্য" };
+            else own = new List<string> {
+                "সভাপতি", "সহ-সভাপতি", "সেক্রেটারি", "সহকারী সেক্রেটারি",
+                "সাংগঠনিক সম্পাদক", "সহ-সাংগঠনিক সম্পাদক",
+                "তারবিয়াত সম্পাদক", "সহ-তারবিয়াত সম্পাদক",
+                "প্রশিক্ষণ সম্পাদক", "অফিস সম্পাদক",
+                "দপ্তর ও এইচআরডি সম্পাদক", "অর্থ সম্পাদক",
+                "বায়তুলমাল সম্পাদক", "প্রচার সম্পাদক",
+                "প্রচার ও প্রকাশনা সম্পাদক", "প্রচার ও মিডিয়া সম্পাদক",
+                "তথ্য ও প্রযুক্তি সম্পাদক", "সমাজকল্যাণ সম্পাদক",
+                "সমাজসেবা সম্পাদক", "সাংস্কৃতিক সম্পাদক",
+                "সাহিত্য ও পাঠাগার সম্পাদক", "ক্রীড়া সম্পাদক",
+                "সহ-ক্রীড়া সম্পাদক", "শিক্ষা সম্পাদক",
+                "ছাত্রকল্যাণ সম্পাদক", "আইন ও মানবাধিকার সম্পাদক",
+                "স্বাস্থ্য সম্পাদক", "কৃষি সম্পাদক", "প্রবাস বিষয়ক সম্পাদক",
+                "শ্রম বিষয়ক সম্পাদক", "যুব বিষয়ক সম্পাদক",
+                "যুব উন্নয়ন ও প্রশিক্ষণ সম্পাদক", "কর্মসংস্থান সম্পাদক",
+                "মানবসম্পদ সম্পাদক", "কার্যকরী সদস্য" };
             foreach (var c in common) if (!own.Contains(c)) own.Add(c);
+            own.Add("সদস্য"); // always the very last option
             return own;
         }
     }
@@ -127,17 +154,65 @@ namespace BanshkhaliJamaatStudio
 
     public static class TitleStore
     {
+        /* Load titles, seeding a fresh store or merging an existing one
+           (e.g. from v0.1.0) with the current default lists: missing seeded
+           titles are added in default order, names/photos/titles the user
+           already entered are preserved, duplicates are removed, user-added
+           titles keep their place before the final সদস্য, and সদস্য always
+           ends last. */
         public static TitleStoreData LoadOrSeed(string path)
         {
             var data = JsonStore.Load<TitleStoreData>(path);
-            if (data == null) {
-                data = new TitleStoreData();
-                for (int org = 0; org < 3; org++)
-                    foreach (string t in Orgs.DefaultTitles(org))
-                        data.ForOrg(org).Add(new TitleEntry { Title = t });
-                JsonStore.Save(path, data);
+            if (data == null) data = new TitleStoreData();
+            bool changed = false;
+            for (int org = 0; org < 3; org++) {
+                var merged = MergeOrg(data.ForOrg(org), Orgs.DefaultTitles(org));
+                if (!SameList(data.ForOrg(org), merged)) changed = true;
+                if (org == 0) data.Org0 = merged;
+                else if (org == 1) data.Org1 = merged;
+                else data.Org2 = merged;
             }
+            if (changed) JsonStore.Save(path, data);
             return data;
+        }
+
+        static List<TitleEntry> MergeOrg(List<TitleEntry> existing, List<string> defaults)
+        {
+            var byTitle = new Dictionary<string, TitleEntry>();
+            var extras = new List<TitleEntry>();
+            foreach (var e in existing) {
+                if (e == null || string.IsNullOrEmpty(e.Title)) continue;
+                TitleEntry kept;
+                if (byTitle.TryGetValue(e.Title, out kept)) {
+                    // duplicate: keep any user data the first copy lacks
+                    if (string.IsNullOrEmpty(kept.Name)) kept.Name = e.Name ?? "";
+                    if (string.IsNullOrEmpty(kept.PhotoPath)) kept.PhotoPath = e.PhotoPath ?? "";
+                    continue;
+                }
+                e.Name = e.Name ?? ""; e.PhotoPath = e.PhotoPath ?? "";
+                byTitle[e.Title] = e;
+                if (!defaults.Contains(e.Title)) extras.Add(e);
+            }
+            var result = new List<TitleEntry>();
+            foreach (string t in defaults) {
+                if (t == "সদস্য") continue; // appended after user extras
+                TitleEntry e;
+                result.Add(byTitle.TryGetValue(t, out e) ? e : new TitleEntry { Title = t });
+            }
+            result.AddRange(extras);
+            TitleEntry member;
+            result.Add(byTitle.TryGetValue("সদস্য", out member)
+                ? member : new TitleEntry { Title = "সদস্য" });
+            return result;
+        }
+
+        static bool SameList(List<TitleEntry> a, List<TitleEntry> b)
+        {
+            if (a.Count != b.Count) return false;
+            for (int i = 0; i < a.Count; i++)
+                if (a[i].Title != b[i].Title || (a[i].Name ?? "") != (b[i].Name ?? "")
+                    || (a[i].PhotoPath ?? "") != (b[i].PhotoPath ?? "")) return false;
+            return true;
         }
     }
 

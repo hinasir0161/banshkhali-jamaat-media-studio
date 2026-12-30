@@ -1,9 +1,9 @@
-Banshkhali Jamaat Media Studio v0.1.0 — আগে পড়ুন
+Banshkhali Jamaat Media Studio v0.1.1 — আগে পড়ুন
 ================================================
 
 চালানোর নিয়ম:
 1. ZIP ফাইলটা Extract করুন (ডান ক্লিক > Extract All)।
-2. "Banshkhali Jamaat Media Studio v0.1.0" ফোল্ডারের ভেতরে
+2. "Banshkhali Jamaat Media Studio v0.1.1" ফোল্ডারের ভেতরে
    "Banshkhali Jamaat Media Studio.exe" ডাবল ক্লিক করুন।
 3. Windows সতর্কবার্তা (SmartScreen) এলে "More info" > "Run anyway" চাপুন।
    ইনস্টল লাগবে না, ইন্টারনেট লাগবে না। Windows 10 (32-bit) ও Windows 11 দুটোতেই চলবে।
@@ -25,4 +25,4 @@ Banshkhali Jamaat Media Studio v0.1.0 — আগে পড়ুন
 আপডেট: Settings > "আপডেট চেক করুন"। নতুন সংস্করণ এলে এক ক্লিকে আপডেট হবে,
 Settings ও প্রজেক্ট ঠিক থাকবে, আগের সংস্করণ backup ফোল্ডারে থাকবে।
 
-সমস্যা হলে স্ক্রিনশট পাঠাবেন, কোন সংস্করণ (v0.1.0) তাও জানাবেন।
+সমস্যা হলে স্ক্রিনশট পাঠাবেন, কোন সংস্করণ (v0.1.1) তাও জানাবেন।

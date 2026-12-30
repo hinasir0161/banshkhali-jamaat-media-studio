@@ -24,15 +24,21 @@ class Harness
         // titles seeded, names/photos blank
         string titlesPath = Path.Combine(dir, "titles.json");
         var titles = TitleStore.LoadOrSeed(titlesPath);
-        Check("org0 titles seeded 16", titles.Org0.Count == 16);
-        Check("org1 titles seeded 9", titles.Org1.Count == 9);
-        Check("org2 titles seeded 6", titles.Org2.Count == 6);
+        Check("org0 titles seeded 24", titles.Org0.Count == 24);
+        Check("org1 titles seeded 23", titles.Org1.Count == 23);
+        Check("org2 titles seeded 40", titles.Org2.Count == 40);
         bool allBlank = true;
         foreach (var list in new[] { titles.Org0, titles.Org1, titles.Org2 })
             foreach (var e in list) if (e.Name.Length > 0 || e.PhotoPath.Length > 0) allBlank = false;
         Check("no prefilled names/photos", allBlank);
         Check("org0 first title আমীর", titles.Org0[0].Title == "আমীর");
-        Check("youth সাংস্কৃতিক সম্পাদক", titles.Org2[1].Title == "সাংস্কৃতিক সম্পাদক");
+        Check("youth সহ-সভাপতি second", titles.Org2[1].Title == "সহ-সভাপতি");
+        Check("সদস্য last all orgs", titles.Org0[23].Title == "সদস্য"
+            && titles.Org1[22].Title == "সদস্য" && titles.Org2[39].Title == "সদস্য");
+        Check("common before সদস্য", titles.Org0[22].Title == "সঞ্চালক"
+            && titles.Org2[38].Title == "সঞ্চালক");
+        Check("no duplicate titles", new HashSet<string>(
+            titles.Org2.ConvertAll(e => e.Title)).Count == 40);
 
         // title edit persistence
         titles.Org0[0].Name = "পরীক্ষা নাম";
@@ -40,7 +46,52 @@ class Harness
         JsonStore.Save(titlesPath, titles);
         var reloaded = TitleStore.LoadOrSeed(titlesPath);
         Check("title name persists", reloaded.Org0[0].Name == "পরীক্ষা নাম");
-        Check("added title persists", reloaded.Org0.Count == 17);
+        Check("added title persists", reloaded.Org0.Count == 25);
+        Check("added title before সদস্য", reloaded.Org0[23].Title == "নতুন পদবি"
+            && reloaded.Org0[24].Title == "সদস্য");
+
+        // migration from v0.1.0-format titles.json (old seed lists,
+        // one filled name/photo, one user-added title, one duplicate)
+        string migPath = Path.Combine(dir, "titles-v010.json");
+        var old = new TitleStoreData();
+        foreach (string t in new[] { "আমীর", "নায়েবে আমীর", "সেক্রেটারি",
+            "যুগ্ম সেক্রেটারি", "সাংগঠনিক সম্পাদক", "বায়তুলমাল সম্পাদক",
+            "প্রচার সম্পাদক", "শ্রম সম্পাদক", "ওলামা সম্পাদক",
+            "শিক্ষা ও গবেষণা সম্পাদক", "যুব সম্পাদক",
+            "সংসদ সদস্য, চট্টগ্রাম-১৬ (বাঁশখালী)", "প্রধান অতিথি",
+            "বিশেষ অতিথি", "সভাপতি", "সঞ্চালক" })
+            old.Org0.Add(new TitleEntry { Title = t });
+        old.Org0[0].Name = "আগের নাম"; old.Org0[0].PhotoPath = @"D:\ছবি\amir.jpg";
+        old.Org0.Add(new TitleEntry { Title = "আমার নিজের পদবি", Name = "নিজের নাম" });
+        old.Org0.Add(new TitleEntry { Title = "আমীর" }); // duplicate
+        foreach (string t in new[] { "আমীর", "নায়েবে আমীর", "সেক্রেটারি",
+            "সহকারী সেক্রেটারি", "সংসদ সদস্য, চট্টগ্রাম-১৬ (বাঁশখালী)",
+            "প্রধান অতিথি", "বিশেষ অতিথি", "সভাপতি", "সঞ্চালক" })
+            old.Org1.Add(new TitleEntry { Title = t });
+        foreach (string t in new[] { "সভাপতি", "সাংস্কৃতিক সম্পাদক",
+            "সংসদ সদস্য, চট্টগ্রাম-১৬ (বাঁশখালী)", "প্রধান অতিথি",
+            "বিশেষ অতিথি", "সঞ্চালক" })
+            old.Org2.Add(new TitleEntry { Title = t });
+        old.Org2[1].Name = "সাংস্কৃতিক নাম";
+        JsonStore.Save(migPath, old);
+        var mig = TitleStore.LoadOrSeed(migPath);
+        Check("migration org0 count 25 (24 seed + 1 own)", mig.Org0.Count == 25);
+        Check("migration org1 count 23", mig.Org1.Count == 23);
+        Check("migration org2 count 40", mig.Org2.Count == 40);
+        Check("migration name/photo preserved", mig.Org0[0].Name == "আগের নাম"
+            && mig.Org0[0].PhotoPath == @"D:\ছবি\amir.jpg");
+        Check("migration own title preserved before সদস্য",
+            mig.Org0[23].Title == "আমার নিজের পদবি" && mig.Org0[23].Name == "নিজের নাম"
+            && mig.Org0[24].Title == "সদস্য");
+        Check("migration no duplicates", new HashSet<string>(
+            mig.Org0.ConvertAll(e => e.Title)).Count == 25);
+        Check("migration youth name kept at new position",
+            mig.Org2[19].Title == "সাংস্কৃতিক সম্পাদক" && mig.Org2[19].Name == "সাংস্কৃতিক নাম");
+        Check("migration সদস্য last all", mig.Org1[22].Title == "সদস্য"
+            && mig.Org2[39].Title == "সদস্য");
+        var mig2 = TitleStore.LoadOrSeed(migPath); // idempotent
+        Check("migration idempotent", mig2.Org0.Count == 25 && mig2.Org2.Count == 40
+            && mig2.Org0[0].Name == "আগের নাম");
 
         // settings roundtrip with Bengali
         string iniPath = Path.Combine(dir, "settings.ini");

@@ -6,7 +6,7 @@ Bangladesh Jamaat-e-Islami style, for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
-Version 0.1.0 (Phase 1): organisation switcher, settings (per-org logo,
+Version 0.1.1 (Phase 1): organisation switcher, settings (per-org logo,
 Facebook Page name/link, save folder, default size), পদবি dropdown
 (titles seeded from online committees; names/photos user-entered),
 photocards (programme, quote landscape+square, condolence,
