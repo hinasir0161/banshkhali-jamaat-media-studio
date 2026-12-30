@@ -6,11 +6,13 @@ Bangladesh Jamaat-e-Islami style, for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
-Version 0.1.1 (Phase 1): organisation switcher, settings (per-org logo,
-Facebook Page name/link, save folder, default size), পদবি dropdown
-(titles seeded from online committees; names/photos user-entered),
-photocards (programme, quote landscape+square, condolence,
-congratulations, greetings, invitation, thumbnail, title card),
+Version 0.2.0 (square-first): organisation switcher, settings (per-org
+logo, Facebook Page name/link, save folder, default size), পদবি dropdown
+(full title lists seeded from online committees, সদস্য last; names/photos
+user-entered), 30 square designs 1080x1080 grouped সংবাদ (10 news) /
+কর্মসূচি (10 activity) / কার্ড (7) / থাম্বনেইল (square+portrait+reels),
+landscape only where mandatory (thumbnail 1280x720, title card 1920x1080).
+Old v0.1.x landscape projects open mapped to square with a notice.
 video package (square 1:1 + vertical 9:16, FFmpeg MP4 export with
 loudnorm), A4 notice (PDF/PNG), project save/reopen, recent projects,
 one-click update.

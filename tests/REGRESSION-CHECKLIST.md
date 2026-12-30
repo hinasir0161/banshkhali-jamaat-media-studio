@@ -30,3 +30,15 @@ User test steps:
 6. Make A4 notice, export PDF, open it
 7. Save a project, reopen from Home recent list
 8. Settings > আপডেট চেক করুন (expect: latest version or server message)
+
+## v0.2.0 (2026-12-30) — square-first, 30 square designs
+- [x] Build 0 warnings/errors; exe PE32 x86; ffmpeg.exe PE32 x86
+- [x] Harness 51/51 PASS (titles 24/23/40 + migration, catalog 35 makers,
+      groups 10/10/7/5/2/1, 30 square, thumbnails 4 sizes, old-id mapping,
+      manifest/SHA/FFmpeg args)
+- [x] Generic card spec photo-heights match approved sample renderer
+      (20/20, programmatic comparison)
+- [x] Real FFmpeg export via app filtergraph: 1080x1080 H.264+AAC 4.0s,
+      frame visually checked
+- [ ] Windows UI/GDI+ Bengali + pixel match vs samples — user PC test gate
+      (no libgdiplus here, C# renderer cannot run headlessly on Linux)

@@ -51,11 +51,11 @@ namespace BanshkhaliJamaatStudio
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
             foreach (var t in Catalog.Types)
-                if (t.Module == type.Module) switcher.Items.Add(t.Name);
+                if (t.Group == type.Group) switcher.Items.Add(t.Name);
             switcher.SelectedItem = type.Name;
             switcher.SelectedIndexChanged += (s, e) => {
                 foreach (var t in Catalog.Types)
-                    if (t.Module == type.Module && t.Name == (string)switcher.SelectedItem && t.Id != _type.Id)
+                    if (t.Group == type.Group && t.Name == (string)switcher.SelectedItem && t.Id != _type.Id)
                         BuildMaker(t, keepFields: true);
             };
             _content.Controls.Add(switcher);
@@ -91,7 +91,7 @@ namespace BanshkhaliJamaatStudio
                         Font = new Font("Segoe UI", 11f)
                     };
                     string kept;
-                    if (_keptFields.TryGetValue(f.Key, out kept)) box.Text = kept;
+                    box.Text = _keptFields.TryGetValue(f.Key, out kept) ? kept : (f.Default ?? "");
                     box.TextChanged += (s, e) => RefreshPreview();
                     _boxes[f.Key] = box;
                     _content.Controls.Add(box);
@@ -294,6 +294,9 @@ namespace BanshkhaliJamaatStudio
             _zoom = p.PhotoZoom; _offX = p.PhotoOffX; _offY = p.PhotoOffY;
             _videoPath = p.VideoPath;
             BuildMaker(Catalog.ById(p.Type));
+            if (Catalog.IsLegacyLandscape(p.Type))
+                MessageBox.Show("এই প্রজেক্টটি আগের ল্যান্ডস্কেপ ডিজাইনে করা। " +
+                    "এখন ডিজাইনটি বর্গ (1080×1080) আকারে খোলা হয়েছে, লেখা-ছবি ঠিক আছে।");
             if (_trimStart != null) _trimStart.Text = p.TrimStart.ToString("0.###");
             if (_trimEnd != null) _trimEnd.Text = p.TrimEnd.ToString("0.###");
             if (_videoPath.Length > 0) ProbeVideo(_videoPath);

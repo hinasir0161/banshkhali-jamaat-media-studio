@@ -9,8 +9,8 @@ using System.Reflection;
 
 namespace BanshkhaliJamaatStudio
 {
-    /* Design renderer — central official (BJI) system, matching the approved
-       Phase 1 samples. All text drawn as whole lines for Bengali shaping. */
+    /* Design renderer — Media Wing square system (v0.2.0), matching the approved
+       square samples; landscape only thumbnail + title card. All text drawn as whole lines for Bengali shaping. */
 
     public class DesignInput
     {
@@ -250,206 +250,409 @@ namespace BanshkhaliJamaatStudio
             TextC(g, w / 2f, h - height + height * 0.20f, text, "semi", size, Color.White, w - 40);
         }
 
-        const int W = 1280, H = 787, FH = 46;
+        public static readonly Color MW = Color.FromArgb(4, 30, 17);
+        public static readonly Color MW2 = Color.FromArgb(7, 46, 26);
+        const int S = 1080;
 
-        public static Bitmap ProgrammeCard(DesignInput d)
+        static void Chip(Graphics g, string text, Color fill, float x = 28, float y = 84, float size = 34)
         {
-            var bmp = Canvas(W, H, Color.White);
-            using (var g = G(bmp)) {
-                PhotoBox(g, d, new RectangleF(0, 0, 520, H - FH), "কর্মসূচির ছবি এখানে বসবে");
-                Rect(g, Green, 520, 0, 12, H - FH);
-                float cx = 520 + (W - 520) / 2f;
-                float y = 92;
-                y = TextC(g, cx, y, d.Get("title1", "কর্মসূচির শিরোনাম"), "xbold", 58, Ink, 660);
-                y = TextC(g, cx, y + 6, d.Get("title2", "এখানে বসবে"), "black", 74, Red, 660);
-                GoldRule(g, cx, y + 18, Gold); y += 48;
-                y = TextC(g, cx, y, d.Get("datetime", "তারিখ ও সময় এখানে বসবে"), "bold", 40, Green, 660);
-                TextC(g, cx, y + 10, d.Get("place", "স্থান: স্থানের নাম এখানে বসবে"), "semi", 36, Ink, 660);
-                DrawLogo(g, d.Logo, cx, H - FH - 118, 150);
-                FooterStrip(g, d, W, H);
-            }
-            return bmp;
+            if (string.IsNullOrEmpty(text) || text.Trim().Length == 0) return;
+            var f = Fonts.Get("bold", size);
+            float cw = Measure(g, text, f);
+            using (var p = Rounded(new RectangleF(x, y, cw + 48, size + 34), 16))
+            using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+            using (var b = new SolidBrush(Color.White))
+                g.DrawString(text, f, b, x + 24, y + 12, StringFormat.GenericTypographic);
         }
-
-        static void QuoteLeftPanel(Graphics g, DesignInput d)
+        static void Bug(Graphics g, DesignInput d, float cx = S - 94, float cy = 94, float dia = 142)
+        { DrawLogo(g, d.Logo, cx, cy, dia, ring: Color.White); }
+        static void PanelFooter(Graphics g, DesignInput d, int w, int h, bool dark = true)
         {
-            Rect(g, Green, 0, 0, 470, H - FH);
-            PhotoBox(g, d, new RectangleF(85, 70, 300, 300), "ছবি", circle: true);
-            using (var p = new Pen(Gold, 6)) g.DrawEllipse(p, 85, 70, 300, 300);
-            DrawLogo(g, d.Logo, 235, 545, 210);
+            using (var p = new Pen(dark ? Color.White : Green, 2))
+                g.DrawLine(p, w / 2f - 330, h - 86, w / 2f + 330, h - 86);
+            string text = d.OrgName + "  ।  " + d.FooterPage;
+            float size = 29;
+            while (size > 20 && Measure(g, text, Fonts.Get("semi", size)) > w - 70) size -= 2;
+            TextC(g, w / 2f, h - 68, text, "semi", size,
+                dark ? Color.FromArgb(205, 228, 215) : Green, w - 40);
         }
         static string TitleLine(DesignInput d)
+        { return d.Get("title", "আমীর") + ", " + d.OrgName; }
+
+        // ---- 7 square cards (approved samples, Media Wing system) ----
+        public static Bitmap ProgrammeCard(DesignInput d)
         {
-            string title = d.Get("title", "আমীর");
-            return title + ", " + d.OrgName;
+            var bmp = Canvas(S, S, MW);
+            using (var g = G(bmp)) {
+                PhotoBox(g, d, new RectangleF(0, 0, S, 590), "কর্মসূচির ছবি এখানে বসবে");
+                Chip(g, d.Get("chip", "তারিখ এখানে বসবে"), Red);
+                Bug(g, d);
+                Rect(g, MW, 0, 590, S, S - 590); Rect(g, Gold, 0, 590, S, 6);
+                float y = 632;
+                y = TextC(g, S / 2f, y, d.Get("title1", "কর্মসূচির শিরোনাম"), "xbold", 62, Color.White, 980);
+                y = TextC(g, S / 2f, y + 2, d.Get("title2", "এখানে বসবে"), "black", 78, Yellow, 980);
+                y += 16;
+                TextC(g, S / 2f, y, "সময়: " + d.Get("datetime", "সময় এখানে বসবে") +
+                    "   ।   স্থান: " + d.Get("place", "স্থানের নাম এখানে বসবে"),
+                    "bold", 36, Color.FromArgb(220, 238, 228), 1000);
+                PanelFooter(g, d, S, S);
+            }
+            return bmp;
         }
 
         public static Bitmap QuoteCard(DesignInput d)
         {
-            var bmp = Canvas(W, H, Color.White);
+            var bmp = Canvas(S, S, MW);
             using (var g = G(bmp)) {
-                QuoteLeftPanel(g, d);
-                float cx = 470 + (W - 470) / 2f;
-                float y = 120;
-                y = TextC(g, cx, y, d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে,"), "xbold", 52, Ink, 700);
-                y = TextC(g, cx, y + 4, d.Get("quote2", "একটি শব্দ লাল রঙে বড় হবে”"), "xbold", 52, Red, 700);
-                GoldRule(g, cx, y + 22, Gold); y += 58;
-                y = TextC(g, cx, y, d.Get("name", "নাম এখানে বসবে"), "black", 54, Green, 700);
-                TextC(g, cx, y + 6, TitleLine(d), "semi", 32, Ink, 700);
-                FooterStrip(g, d, W, H);
+                PhotoBox(g, d, new RectangleF(0, 0, S, 648), "ছবি এখানে বসবে");
+                Chip(g, d.Get("chip", "বাঁশখালী, তারিখ এখানে বসবে"), Red);
+                Bug(g, d);
+                Rect(g, MW, 0, 648, S, S - 648); Rect(g, Gold, 0, 648, S, 6);
+                float y = 688;
+                y = TextC(g, S / 2f, y, d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে,"), "xbold", 52, Color.White, 980);
+                y = TextC(g, S / 2f, y + 2, d.Get("quote2", "দ্বিতীয় লাইন এখানে বসবে”"), "xbold", 52, Color.White, 980);
+                y += 20;
+                y = TextC(g, S / 2f, y, d.Get("name", "নাম এখানে বসবে"), "black", 50, Gold, 980);
+                TextC(g, S / 2f, y + 2, TitleLine(d), "semi", 33, Color.White, 1010);
+                PanelFooter(g, d, S, S);
             }
             return bmp;
         }
 
-        public static Bitmap QuoteCardSquare(DesignInput d)
+        static void Ribbon(Graphics g, float rx, float ry)
         {
-            const int S = 1080;
-            var bmp = Canvas(S, S, Color.White);
-            using (var g = G(bmp)) {
-                Rect(g, Green, 0, 0, S, 430);
-                PhotoBox(g, d, new RectangleF(60, 55, 320, 320), "ছবি", circle: true);
-                using (var p = new Pen(Gold, 6)) g.DrawEllipse(p, 60, 55, 320, 320);
-                DrawLogo(g, d.Logo, 880, 215, 300);
-                TextC(g, 552, 158, Orgs.MainLine[d.Org], "black", 40, Color.White, 330);
-                TextC(g, 552, 276, Orgs.Branch[d.Org], "bold", 34, Yellow, 330);
-                float y = 480;
-                y = TextC(g, S / 2f, y, d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে,"), "xbold", 54, Ink, 940);
-                y = TextC(g, S / 2f, y + 4, d.Get("quote2", "একটি শব্দ লাল রঙে বড় হবে”"), "xbold", 54, Red, 940);
-                GoldRule(g, S / 2f, y + 20, Gold); y += 54;
-                y = TextC(g, S / 2f, y, d.Get("name", "নাম এখানে বসবে"), "black", 56, Green, 940);
-                TextC(g, S / 2f, y + 6, TitleLine(d), "semi", 33, Ink, 980);
-                FooterStrip(g, d, S, S, 54);
+            using (var b1 = new SolidBrush(Color.FromArgb(12, 12, 12)))
+            using (var b2 = new SolidBrush(Color.FromArgb(40, 40, 40))) {
+                g.FillPolygon(b1, new[] { new PointF(rx + 60, ry + 30), new PointF(rx + 30, ry + 154),
+                    new PointF(rx + 57, ry + 136), new PointF(rx + 60, ry + 104) });
+                g.FillPolygon(b2, new[] { new PointF(rx + 60, ry + 30), new PointF(rx + 90, ry + 154),
+                    new PointF(rx + 63, ry + 136), new PointF(rx + 60, ry + 104) });
+                g.FillEllipse(b1, rx + 41, ry + 8, 38, 40);
             }
-            return bmp;
+            using (var b = new SolidBrush(Color.FromArgb(64, 64, 64)))
+                g.FillEllipse(b, rx + 50, ry + 17, 20, 22);
         }
 
         public static Bitmap CondolenceCard(DesignInput d)
         {
-            var bmp = Canvas(W, H, Color.White);
+            var bmp = Canvas(S, S, Color.White);
             using (var g = G(bmp)) {
-                Rect(g, Ink, 0, 0, W, 14);
-                PhotoBox(g, d, new RectangleF(90, 120, 340, 440), "ছবি (সাদা-কালো)", bw: true);
-                using (var p = new Pen(Color.FromArgb(160, 160, 160), 3))
-                    g.DrawRectangle(p, 90, 120, 340, 440);
-                // black ribbon
-                float rx = 368, ry = 108;
-                using (var b1 = new SolidBrush(Color.FromArgb(12, 12, 12)))
-                using (var b2 = new SolidBrush(Color.FromArgb(38, 38, 38))) {
-                    g.FillPolygon(b1, new[] { new PointF(rx + 55, ry + 28), new PointF(rx + 28, ry + 140),
-                        new PointF(rx + 52, ry + 124), new PointF(rx + 55, ry + 96) });
-                    g.FillPolygon(b2, new[] { new PointF(rx + 55, ry + 28), new PointF(rx + 82, ry + 140),
-                        new PointF(rx + 58, ry + 124), new PointF(rx + 55, ry + 96) });
-                    g.FillEllipse(b1, rx + 38, ry + 8, 34, 36);
-                }
-                float cx = 500 + (W - 500) / 2f;
-                float y = 110;
-                y = TextC(g, cx, y, "শোক বার্তা", "black", 84, Ink, 700);
-                using (var p = new Pen(Ink, 4)) g.DrawLine(p, cx - 110, y + 16, cx + 110, y + 16);
-                y += 52;
-                y = TextC(g, cx, y, d.Get("deceased", "নাম এখানে বসবে") + "-এর ইন্তেকালে", "xbold", 46, Ink, 700);
-                y = TextC(g, cx, y + 4, "গভীর শোক প্রকাশ", "xbold", 46, Ink, 700);
-                y = TextC(g, cx, y + 26, d.Get("dua",
-                    "আল্লাহ তায়ালা মরহুমকে জান্নাতুল ফেরদাউস নসিব করুন। আমীন।"), "med", 32, Grey, 680);
-                y = TextC(g, cx, y + 18, d.Get("name", "নাম এখানে বসবে"), "black", 42, Green, 700);
-                TextC(g, cx, y + 2, d.Get("title", "আমীর") + ", " + Orgs.Branch[d.Org], "semi", 30, Ink, 700);
-                FooterStrip(g, d, W, H);
+                PhotoBox(g, d, new RectangleF(0, 0, S, 520), "ছবি এখানে বসবে (সাদা-কালো)", bw: true);
+                Rect(g, Ink, 0, 0, S, 12);
+                Ribbon(g, S - 150, 22);
+                float y = 556;
+                y = TextC(g, S / 2f, y, "শোক বার্তা", "black", 88, Ink, 980);
+                using (var p = new Pen(Ink, 4)) g.DrawLine(p, S / 2f - 120, y + 14, S / 2f + 120, y + 14);
+                y += 48;
+                y = TextC(g, S / 2f, y, d.Get("deceased", "নাম এখানে বসবে") + "-এর ইন্তেকালে গভীর শোক প্রকাশ",
+                    "xbold", 44, Ink, 1000);
+                y += 14;
+                y = TextC(g, S / 2f, y, d.Get("dua",
+                    "আল্লাহ তায়ালা মরহুমকে জান্নাতুল ফেরদাউস নসিব করুন। আমীন।"), "med", 34, Grey, 1000);
+                y += 22;
+                y = TextC(g, S / 2f, y, d.Get("name", "নাম এখানে বসবে"), "black", 44, Green, 980);
+                TextC(g, S / 2f, y + 2, d.Get("title", "আমীর") + ", " + Orgs.Branch[d.Org],
+                    "semi", 32, Ink, 980);
+                FooterStrip(g, d, S, S, 56);
             }
             return bmp;
         }
 
         public static Bitmap CongratulationsCard(DesignInput d)
         {
-            var bmp = Canvas(W, H, Color.White);
+            var bmp = Canvas(S, S, Green);
             using (var g = G(bmp)) {
-                QuoteLeftPanel(g, d);
-                float cx = 470 + (W - 470) / 2f;
-                float y = 105;
-                y = TextC(g, cx, y, d.Get("headline", "অভিনন্দন"), "black", 96, Red, 700);
-                y = TextC(g, cx, y + 10, d.Get("sub", "নতুন দায়িত্ব পাওয়ায় আন্তরিক শুভেচ্ছা"), "xbold", 44, Ink, 700);
-                GoldRule(g, cx, y + 20, Gold); y += 56;
-                y = TextC(g, cx, y, d.Get("name", "নাম এখানে বসবে"), "black", 54, Green, 700);
-                TextC(g, cx, y + 6, d.Get("title", "পদবি এখানে বসবে"), "semi", 34, Ink, 700);
-                FooterStrip(g, d, W, H);
+                PhotoBox(g, d, new RectangleF(0, 0, S, 560), "ছবি এখানে বসবে");
+                Bug(g, d);
+                Rect(g, Green, 0, 560, S, S - 560); Rect(g, Gold, 0, 560, S, 6);
+                float y = 600;
+                y = TextC(g, S / 2f, y, d.Get("headline", "অভিনন্দন"), "black", 104, Yellow, 980);
+                y = TextC(g, S / 2f, y + 8, d.Get("sub", "নতুন দায়িত্ব পাওয়ায় আন্তরিক শুভেচ্ছা"),
+                    "xbold", 44, Color.White, 1000);
+                y += 24;
+                y = TextC(g, S / 2f, y, d.Get("name", "নাম এখানে বসবে"), "black", 54, Color.White, 980);
+                TextC(g, S / 2f, y + 4, d.Get("title", "পদবি এখানে বসবে"), "semi", 36,
+                    Color.FromArgb(220, 238, 228), 980);
+                PanelFooter(g, d, S, S);
             }
             return bmp;
         }
 
         public static Bitmap GreetingsCard(DesignInput d)
         {
-            var bmp = Canvas(W, H, Color.FromArgb(62, 30, 4));
+            var bmp = Canvas(S, S, Color.FromArgb(10, 52, 34));
             using (var g = G(bmp)) {
-                using (var grad = new LinearGradientBrush(new Rectangle(0, 0, W, H),
-                    Color.FromArgb(122, 66, 8), Color.FromArgb(62, 30, 4), LinearGradientMode.Vertical))
-                    g.FillRectangle(grad, 0, 0, W, H);
-                var sil = Color.FromArgb(40, 20, 2);
-                Rect(g, sil, 0, H - 90, W, 90);
-                foreach (var m in new[] { new[] { 560, 300, 104 }, new[] { 900, 220, 80 }, new[] { 1080, 180, 64 } }) {
-                    Rect(g, sil, m[0], H - 90 - m[2] / 2f, m[1], m[2] / 2f);
+                using (var grad = new LinearGradientBrush(new Rectangle(0, 0, S, S),
+                    Color.FromArgb(10, 52, 34), Color.FromArgb(3, 24, 14), LinearGradientMode.Vertical))
+                    g.FillRectangle(grad, 0, 0, S, S);
+                var rnd = new Random(11);
+                using (var b = new SolidBrush(Color.FromArgb(160, 255, 232, 170)))
+                    for (int i = 0; i < 130; i++) {
+                        int r = rnd.Next(2, 5);
+                        g.FillEllipse(b, rnd.Next(20, S - 20), rnd.Next(16, 520), r, r);
+                    }
+                using (var b = new SolidBrush(Color.FromArgb(255, 216, 110)))
+                    g.FillEllipse(b, S - 240, 64, 110, 110);
+                using (var b = new SolidBrush(Color.FromArgb(9, 50, 33)))
+                    g.FillEllipse(b, S - 208, 48, 110, 110);
+                foreach (int lx in new[] { 120, 250, 830 }) {
+                    using (var p = new Pen(Color.FromArgb(220, 201, 168, 76), 3))
+                        g.DrawLine(p, lx, 0, lx, 96);
+                    using (var b = new SolidBrush(Color.FromArgb(235, 255, 196, 80)))
+                        g.FillPolygon(b, new[] { new PointF(lx - 26, 96), new PointF(lx + 26, 96),
+                            new PointF(lx + 16, 150), new PointF(lx - 16, 150) });
+                    Rect(g, Gold, lx - 16, 150, 32, 12);
+                    using (var b = new SolidBrush(Color.FromArgb(255, 240, 190)))
+                        g.FillEllipse(b, lx - 9, 108, 18, 32);
+                }
+                using (var p = new Pen(Gold, 5))
+                using (var path = Rounded(new RectangleF(34, 34, S - 68, S - 68), 36))
+                    g.DrawPath(p, path);
+                using (var p = new Pen(Color.FromArgb(140, 201, 168, 76), 2))
+                using (var path = Rounded(new RectangleF(52, 52, S - 104, S - 104), 28))
+                    g.DrawPath(p, path);
+                var sil = Color.FromArgb(2, 18, 10);
+                float baseY = S - 34;
+                Rect(g, sil, 34, baseY - 96, S - 68, 96);
+                foreach (var m in new[] { new[] { 400, 300, 120 }, new[] { 730, 210, 88 }, new[] { 120, 190, 80 } }) {
+                    Rect(g, sil, m[0], baseY - 96 - m[2] / 2f, m[1], m[2] / 2f);
                     using (var b = new SolidBrush(sil))
-                        g.FillPie(b, m[0], H - 90 - m[2], m[1], m[2], 180, 180);
+                        g.FillPie(b, m[0], baseY - 96 - m[2], m[1], m[2], 180, 180);
                     using (var p = new Pen(Color.FromArgb(255, 205, 90), 5))
-                        g.DrawLine(p, m[0] + m[1] / 2f, H - 90 - m[2], m[0] + m[1] / 2f, H - 90 - m[2] - 24);
+                        g.DrawLine(p, m[0] + m[1] / 2f, baseY - 96 - m[2], m[0] + m[1] / 2f, baseY - 96 - m[2] - 26);
                     using (var b = new SolidBrush(Color.FromArgb(255, 205, 90)))
-                        g.FillEllipse(b, m[0] + m[1] / 2f - 8, H - 90 - m[2] - 40, 16, 16);
+                        g.FillEllipse(b, m[0] + m[1] / 2f - 8, baseY - 96 - m[2] - 44, 16, 18);
                 }
-                foreach (int mx in new[] { 520, 1240 }) {
-                    Rect(g, sil, mx - 14, H - 360, 28, 270);
+                foreach (int mx in new[] { 356, 1006 }) {
+                    Rect(g, sil, mx - 15, baseY - 400, 30, 304);
                     using (var b = new SolidBrush(sil))
-                        g.FillPolygon(b, new[] { new PointF(mx - 26, H - 360),
-                            new PointF(mx + 26, H - 360), new PointF(mx, H - 440) });
+                        g.FillPolygon(b, new[] { new PointF(mx - 28, baseY - 400),
+                            new PointF(mx + 28, baseY - 400), new PointF(mx, baseY - 486) });
+                    Rect(g, sil, mx - 24, baseY - 330, 48, 18);
                 }
-                using (var b = new SolidBrush(Color.FromArgb(255, 215, 110)))
-                    g.FillEllipse(b, 1050, 60, 90, 90);
-                using (var b = new SolidBrush(Color.FromArgb(104, 55, 7)))
-                    g.FillEllipse(b, 1078, 48, 90, 90);
-                var rnd = new Random(7);
-                using (var b = new SolidBrush(Color.FromArgb(190, 255, 225, 150)))
-                    for (int i = 0; i < 70; i++)
-                        g.FillEllipse(b, rnd.Next(430, W - 20), rnd.Next(20, 330), 4, 4);
-                PhotoBox(g, d, new RectangleF(60, 150, 360, 550), "ছবি এখানে বসবে");
-                using (var p = new Pen(Gold, 5)) g.DrawRectangle(p, 60, 150, 360, 550);
-                float cx = 860, y = 210;
-                y = TextC(g, cx, y, d.Get("occasion", "পবিত্র ঈদুল ফিতর উপলক্ষে"), "semi", 40,
-                    Color.FromArgb(255, 230, 180), 720);
-                y = TextC(g, cx, y + 16, d.Get("headline", "ঈদ মোবারক"), "serifblack", 128,
-                    Color.FromArgb(255, 205, 90), 760);
-                y = TextC(g, cx, y + 26, d.Get("name", "নাম এখানে বসবে"), "black", 46, Color.White, 720);
-                TextC(g, cx, y + 4, TitleLine(d), "semi", 32, Color.FromArgb(255, 230, 180), 720);
+                using (var b = new SolidBrush(Color.FromArgb(165, 255, 205, 90)))
+                    for (int wx = 140; wx < 1000; wx += 86) {
+                        g.FillPie(b, wx, baseY - 84, 32, 48, 180, 180);
+                        g.FillRectangle(b, wx, baseY - 60, 32, 40);
+                    }
+                PhotoBox(g, d, new RectangleF(96, 560, 340, 340), "ছবি এখানে বসবে", circle: true);
+                using (var p = new Pen(Gold, 7)) g.DrawEllipse(p, 96, 560, 340, 340);
+                float y = 252;
+                y = TextC(g, S / 2f, y, d.Get("occasion", "পবিত্র ঈদুল ফিতর উপলক্ষে"), "semi", 44,
+                    Color.FromArgb(255, 232, 180), 900);
+                y = TextC(g, S / 2f, y + 18, d.Get("headline", "ঈদ মোবারক"), "serifblack", 150,
+                    Color.FromArgb(255, 205, 90), 960);
+                using (var p = new Pen(Gold, 5)) g.DrawLine(p, S / 2f - 150, y + 22, S / 2f + 150, y + 22);
+                float cx = 745; y = 640;
+                y = TextC(g, cx, y, d.Get("name", "নাম এখানে বসবে"), "black", 52, Color.White, 560);
+                y = TextC(g, cx, y + 8, d.Get("title", "আমীর") + ", " + Orgs.MainLine[d.Org],
+                    "semi", 34, Color.FromArgb(255, 232, 180), 580);
+                TextC(g, cx, y, Orgs.Branch[d.Org], "semi", 34, Color.FromArgb(255, 232, 180), 580);
             }
             return bmp;
         }
 
+        static void HeaderBand(Graphics g, DesignInput d, Color band)
+        {
+            Rect(g, band, 0, 0, S, 250); Rect(g, Gold, 0, 250, S, 6);
+            DrawLogo(g, d.Logo, 148, 125, 194);
+            TextC(g, 640, 50, Orgs.MainLine[d.Org], "black", 57, Color.White, 780);
+            TextC(g, 640, 130, Orgs.Branch[d.Org], "black", 53, Yellow, 780);
+        }
+
         public static Bitmap InvitationPoster(DesignInput d)
         {
-            var bmp = Canvas(W, H, Color.White);
+            var bmp = Canvas(S, S, Color.White);
             using (var g = G(bmp)) {
-                Rect(g, Green, 0, 0, 400, H - FH);
-                DrawLogo(g, d.Logo, 200, 240, 300);
-                float ly = 430;
-                ly = TextC(g, 200, ly, Orgs.MainLine[d.Org], "black", 44, Color.White, 370);
-                TextC(g, 200, ly + 6, Orgs.Branch[d.Org], "bold", 36, Yellow, 360);
-                float cx = 400 + (W - 400) / 2f;
-                float y = 64;
-                y = TextC(g, cx, y, d.Get("headline", "আমন্ত্রণ"), "black", 72, Red, 780);
-                y = TextC(g, cx, y + 8, d.Get("programme", "কর্মসূচির নাম এখানে বসবে"), "xbold", 52, Ink, 780);
-                GoldRule(g, cx, y + 18, Gold); y += 50;
+                HeaderBand(g, d, Green);
+                float y = 292;
+                y = TextC(g, S / 2f, y, d.Get("headline", "আমন্ত্রণ"), "black", 88, Red, 980);
+                y = TextC(g, S / 2f, y + 6, d.Get("programme", "কর্মসূচির নাম এখানে বসবে"),
+                    "xbold", 56, Ink, 1000);
+                using (var p = new Pen(Gold, 5)) g.DrawLine(p, S / 2f - 100, y + 18, S / 2f + 100, y + 18);
+                y += 56;
                 var rows = new[] {
                     new[] { "প্রধান অতিথি", d.Get("chief", "নাম এখানে বসবে") },
                     new[] { "সভাপতি", d.Get("chair", "নাম এখানে বসবে") },
                     new[] { "তারিখ ও সময়", d.Get("datetime", "তারিখ, সময় এখানে বসবে") },
                     new[] { "স্থান", d.Get("place", "স্থানের নাম এখানে বসবে") } };
                 foreach (var row in rows) {
-                    using (var p = Rounded(new RectangleF(470, y, 230, 58), 10))
+                    using (var p = Rounded(new RectangleF(90, y, 270, 64), 12))
                     using (var b = new SolidBrush(Green)) g.FillPath(b, p);
-                    TextC(g, 470 + 115, y + 7, row[0], "bold", 34, Color.White, 220);
-                    var f = Fonts.Get("semi", 36);
+                    TextC(g, 225, y + 9, row[0], "bold", 36, Color.White, 260);
+                    var f = Fonts.Get("semi", 38);
                     using (var b = new SolidBrush(Ink))
-                        g.DrawString(row[1], f, b, 726, y + 7, StringFormat.GenericTypographic);
-                    y += 92;
+                        g.DrawString(row[1], f, b, 392, y + 9, StringFormat.GenericTypographic);
+                    y += 88;
                 }
-                TextC(g, cx, y + 6, d.Get("note", "উপস্থিতির অনুরোধসহ আমন্ত্রণ জানানো হলো"),
-                    "semi", 32, Grey, 780);
-                FooterStrip(g, d, W, H);
+                y += 2;
+                TextC(g, S / 2f, y, d.Get("note", "উপস্থিতির অনুরোধসহ আমন্ত্রণ জানানো হলো (নমুনা লেখা)"),
+                    "semi", 33, Grey, 1000);
+                FooterStrip(g, d, S, S, 56);
+            }
+            return bmp;
+        }
+
+        public static Bitmap CommitteeCard(DesignInput d)
+        {
+            var bmp = Canvas(S, S, Color.White);
+            using (var g = G(bmp)) {
+                HeaderBand(g, d, MW);
+                float y = 292;
+                y = TextC(g, S / 2f, y, d.Get("headline", "কমিটি ঘোষণা"), "black", 76, Green, 980);
+                y = TextC(g, S / 2f, y + 4, d.Get("session", "সেশন এখানে বসবে (নমুনা)"), "bold", 38, Red, 980);
+                y += 30;
+                string rowsText = d.Get("rows",
+                    "নাম এখানে বসবে — আমীর\nনাম এখানে বসবে — নায়েবে আমীর\n" +
+                    "নাম এখানে বসবে — সেক্রেটারি\nনাম এখানে বসবে — যুগ্ম সেক্রেটারি\n" +
+                    "নাম এখানে বসবে — সাংগঠনিক সম্পাদক\nনাম এখানে বসবে — প্রচার সম্পাদক");
+                var lines = rowsText.Replace("\r", "").Split('\n');
+                float rowH = lines.Length > 6 ? Math.Min(80, 520f / lines.Length) : 80;
+                float fs = rowH >= 80 ? 40 : Math.Max(26, rowH * 0.5f);
+                for (int i = 0; i < lines.Length; i++) {
+                    string line = lines[i].Trim();
+                    if (line.Length == 0) continue;
+                    string name = line, title = "";
+                    int sep = line.IndexOf('—');
+                    if (sep < 0) sep = line.IndexOf('-');
+                    if (sep > 0) { name = line.Substring(0, sep).Trim(); title = line.Substring(sep + 1).Trim(); }
+                    if (i % 2 == 0)
+                        using (var p = Rounded(new RectangleF(80, y - 6, S - 160, rowH - 12), 12))
+                        using (var b = new SolidBrush(Color.FromArgb(236, 244, 239))) g.FillPath(b, p);
+                    var fn = Fonts.Get("bold", fs);
+                    using (var b = new SolidBrush(Ink))
+                        g.DrawString(name, fn, b, 120, y + 4, StringFormat.GenericTypographic);
+                    if (title.Length > 0) {
+                        var ft = Fonts.Get("bold", fs - 2);
+                        using (var b = new SolidBrush(Green))
+                            g.DrawString(title, ft, b, S - 120 - Measure(g, title, ft), y + 5,
+                                StringFormat.GenericTypographic);
+                    }
+                    y += rowH;
+                }
+                FooterStrip(g, d, S, S, 56);
+            }
+            return bmp;
+        }
+
+        /* ---- generic square card: সংবাদ + কর্মসূচি (20 designs) ---- */
+        class CardSpec
+        {
+            public int PhotoH; public Color Panel, Accent, ChipFill, KickerFill;
+            public string PhotoLabel; public bool Bw;
+            public Color C1, C2, C3; public float S1, S2, S3;
+            public string W1 = "xbold", W2 = "black", W3 = "xbold";
+            public CardSpec(int ph, Color panel, string label)
+            { PhotoH = ph; Panel = panel; Accent = Gold; ChipFill = Red; KickerFill = Red;
+              PhotoLabel = label; C1 = Color.White; C2 = Yellow; C3 = Color.White;
+              S1 = 58; S2 = 66; S3 = 58; }
+        }
+        static readonly Color LightRed = Color.FromArgb(255, 90, 90);
+        static CardSpec Spec(string id)
+        {
+            switch (id) {
+                case "news": return new CardSpec(560, MW, "সংবাদের ছবি এখানে বসবে") { S2 = 66 };
+                case "news-visit": return new CardSpec(620, MW2, "পরিদর্শনের ছবি এখানে বসবে") { C2 = Gold, S2 = 62 };
+                case "news-inauguration": return new CardSpec(540, MW, "উদ্বোধনের ছবি এখানে বসবে")
+                    { Accent = Yellow, S1 = 54, S2 = 84 };
+                case "news-meeting": return new CardSpec(600, Green, "সভার ছবি এখানে বসবে") { S2 = 66 };
+                case "news-rally": return new CardSpec(520, MW, "মিছিলের ছবি এখানে বসবে")
+                    { Accent = Red, ChipFill = Ink, C2 = LightRed, S2 = 72 };
+                case "news-press": return new CardSpec(640, MW2, "প্রেস ব্রিফিংয়ের ছবি এখানে বসবে")
+                    { Accent = Color.White, C2 = Gold, S2 = 60 };
+                case "news-statement": return new CardSpec(500, MW, "ছবি এখানে বসবে")
+                    { Accent = Red, S1 = 60, C2 = LightRed, S2 = 76 };
+                case "news-service": return new CardSpec(590, Green, "ত্রাণ বিতরণের ছবি এখানে বসবে") { S2 = 78 };
+                case "news-visit-sick": return new CardSpec(610, MW2, "সাক্ষাতের ছবি এখানে বসবে")
+                    { C2 = Gold, S2 = 56 };
+                case "news-janaza": return new CardSpec(530, Color.FromArgb(16, 16, 16),
+                    "ছবি এখানে বসবে (সাদা-কালো)") { Accent = Color.FromArgb(150, 150, 150),
+                    Bw = true, C1 = Color.White, S1 = 64, W1 = "black" };
+                case "seminar": return new CardSpec(580, MW, "সেমিনারের ছবি এখানে বসবে") { S2 = 84 };
+                case "training": return new CardSpec(600, MW2, "প্রশিক্ষণের ছবি এখানে বসবে")
+                    { C1 = Color.White, S1 = 68, W1 = "black" };
+                case "iftar": return new CardSpec(550, MW, "ইফতারের ছবি এখানে বসবে")
+                    { Accent = Yellow, C1 = Yellow, S1 = 76, W1 = "black", C2 = Color.White, S2 = 58, W2 = "xbold" };
+                case "sports": return new CardSpec(570, Green, "খেলার ছবি এখানে বসবে")
+                    { ChipFill = Green, S1 = 68, W1 = "black", S2 = 50, W2 = "xbold" };
+                case "cultural": return new CardSpec(590, MW, "অনুষ্ঠানের ছবি এখানে বসবে")
+                    { C1 = Gold, S1 = 70, W1 = "black" };
+                case "tree": return new CardSpec(580, Green, "অভিযানের ছবি এখানে বসবে")
+                    { ChipFill = Green, S2 = 80 };
+                case "blood": return new CardSpec(560, MW, "রক্তদানের ছবি এখানে বসবে")
+                    { Accent = Red, S1 = 66, W1 = "black", C2 = LightRed, S2 = 76 };
+                case "scholarship": return new CardSpec(590, MW2, "বৃত্তি প্রদানের ছবি এখানে বসবে")
+                    { C2 = Gold, S2 = 76 };
+                case "welcome": return new CardSpec(600, Green, "সংবর্ধনার ছবি এখানে বসবে")
+                    { Accent = Yellow, C1 = Yellow, S1 = 68, W1 = "black" };
+                case "farewell": return new CardSpec(610, MW2, "বিদায় অনুষ্ঠানের ছবি এখানে বসবে")
+                    { C1 = Gold, S1 = 74, W1 = "black" };
+                default: return new CardSpec(590, MW, "ছবি এখানে বসবে");
+            }
+        }
+
+        public static Bitmap GenericSquare(string id, DesignInput d)
+        {
+            var sp = Spec(id);
+            var bmp = Canvas(S, S, sp.Panel);
+            using (var g = G(bmp)) {
+                PhotoBox(g, d, new RectangleF(0, 0, S, sp.PhotoH), sp.PhotoLabel, bw: sp.Bw);
+                Chip(g, d.Get("chip", "বাঁশখালী, তারিখ এখানে বসবে"), sp.ChipFill);
+                Bug(g, d);
+                Rect(g, sp.Panel, 0, sp.PhotoH, S, S - sp.PhotoH);
+                Rect(g, sp.Accent, 0, sp.PhotoH, S, 6);
+                float y = sp.PhotoH + 34;
+                string kicker = d.Get("kicker", "");
+                if (kicker.Trim().Length > 0) {
+                    var f = Fonts.Get("bold", 34);
+                    float kw = Measure(g, kicker, f);
+                    using (var p = Rounded(new RectangleF(S / 2f - kw / 2 - 26, y, kw + 52, 62), 14))
+                    using (var b = new SolidBrush(sp.KickerFill)) g.FillPath(b, p);
+                    using (var b = new SolidBrush(Color.White))
+                        g.DrawString(kicker, f, b, S / 2f - kw / 2, y + 10, StringFormat.GenericTypographic);
+                    y += 84;
+                }
+                string h1 = d.Get("h1", ""), h2 = d.Get("h2", ""), h3 = d.Get("h3", "");
+                if (h1.Trim().Length > 0) y = TextC(g, S / 2f, y, h1, sp.W1, sp.S1, sp.C1, 990) + 4;
+                if (h2.Trim().Length > 0) y = TextC(g, S / 2f, y, h2, sp.W2, sp.S2, sp.C2, 990) + 4;
+                if (h3.Trim().Length > 0) y = TextC(g, S / 2f, y, h3, sp.W3, sp.S3, sp.C3, 990) + 4;
+                string sub = d.Get("sub", "");
+                if (sub.Trim().Length > 0) {
+                    y += 12;
+                    y = TextC(g, S / 2f, y, sub, "semi", 35, Color.FromArgb(220, 238, 228), 1000);
+                }
+                string name = d.Get("name", "");
+                if (name.Trim().Length > 0) {
+                    y += 10;
+                    TextC(g, S / 2f, y, name + "  ।  " + d.Get("title", ""), "bold", 36, Gold, 1000);
+                }
+                PanelFooter(g, d, S, S);
+            }
+            return bmp;
+        }
+
+        /* ---- thumbnails square / portrait / reels ---- */
+        public static Bitmap ThumbnailSized(DesignInput d, int w, int h, int photoH,
+            float s1, float s2, float s3)
+        {
+            var bmp = Canvas(w, h, MW);
+            using (var g = G(bmp)) {
+                if (d.Photo != null) PhotoBox(g, d, new RectangleF(0, 0, w, photoH), "");
+                else PhotoBox(g, d, new RectangleF(0, 0, w, photoH), "বড় ছবি এখানে বসবে");
+                DrawLogo(g, d.Logo, w - 100, 100, 156, ring: Color.White);
+                Chip(g, d.Get("chip", "বাঁশখালী"), Red, 28, 36, 40);
+                Rect(g, MW, 0, photoH, w, h - photoH);
+                Rect(g, Red, 0, photoH, w, 8);
+                float y = photoH + 40;
+                y = TextC(g, w / 2f, y, d.Get("t1", "সড়ক নির্মাণকাজ"), "black", s1, Color.White, w - 80) + 6;
+                y = TextC(g, w / 2f, y, d.Get("t2", "পরিদর্শনে"), "black", s2, Yellow, w - 80) + 6;
+                string t3 = d.Get("t3", "সংসদ সদস্য");
+                if (s3 > 0 && t3.Trim().Length > 0)
+                    TextC(g, w / 2f, y, t3, "black", s3, Color.White, w - 80);
+                Rect(g, Footer, 0, h - 84, w, 84);
+                float size = 42;
+                while (size > 24 && Measure(g, d.OrgName, Fonts.Get("bold", size)) > w - 80) size -= 2;
+                TextC(g, w / 2f, h - 70, d.OrgName, "bold", size, Color.White, w - 40);
             }
             return bmp;
         }
@@ -638,20 +841,23 @@ namespace BanshkhaliJamaatStudio
 
         public static Bitmap Render(string type, DesignInput d)
         {
-            switch (type) {
+            switch (Catalog.MapOldId(type)) {
                 case "programme": return ProgrammeCard(d);
                 case "quote": return QuoteCard(d);
-                case "quote-square": return QuoteCardSquare(d);
                 case "condolence": return CondolenceCard(d);
                 case "congratulations": return CongratulationsCard(d);
                 case "greetings": return GreetingsCard(d);
                 case "invitation": return InvitationPoster(d);
+                case "committee": return CommitteeCard(d);
                 case "video-square": return VideoSquare(d, false);
                 case "video-vertical": return VideoVertical(d, false);
                 case "thumbnail": return Thumbnail(d);
+                case "thumbnail-square": return ThumbnailSized(d, 1080, 1080, 600, 84, 76, 0);
+                case "thumbnail-portrait": return ThumbnailSized(d, 1080, 1350, 780, 88, 96, 88);
+                case "thumbnail-reels": return ThumbnailSized(d, 1080, 1920, 1150, 92, 104, 92);
                 case "titlecard": return TitleCard(d);
                 case "notice": return NoticeA4(d);
-                default: return ProgrammeCard(d);
+                default: return GenericSquare(Catalog.MapOldId(type), d);
             }
         }
 

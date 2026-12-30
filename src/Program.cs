@@ -20,99 +20,6 @@ namespace BanshkhaliJamaatStudio
         }
     }
 
-    public class FieldDef
-    {
-        public string Key, Label;
-        public bool Multiline, IsTitle;
-        public FieldDef(string k, string l, bool multi = false, bool title = false)
-        { Key = k; Label = l; Multiline = multi; IsTitle = title; }
-    }
-    public class TypeDef
-    {
-        public string Id, Name, Module;
-        public FieldDef[] Fields;
-        public bool HasPhoto = true;
-        public TypeDef(string id, string name, string module, params FieldDef[] f)
-        { Id = id; Name = name; Module = module; Fields = f; }
-    }
-
-    public static class Catalog
-    {
-        public static readonly TypeDef[] Types = {
-            new TypeDef("programme", "কর্মসূচি কার্ড", "card",
-                new FieldDef("title1", "শিরোনাম (প্রথম লাইন)"),
-                new FieldDef("title2", "শিরোনাম (লাল বড় লাইন)"),
-                new FieldDef("datetime", "তারিখ ও সময়"),
-                new FieldDef("place", "স্থান")),
-            new TypeDef("quote", "বক্তব্য কার্ড", "card",
-                new FieldDef("quote1", "উক্তি (প্রথম লাইন)"),
-                new FieldDef("quote2", "উক্তি (লাল লাইন)"),
-                new FieldDef("name", "নাম"),
-                new FieldDef("title", "পদবি", title: true)),
-            new TypeDef("quote-square", "বক্তব্য কার্ড (বর্গ)", "card",
-                new FieldDef("quote1", "উক্তি (প্রথম লাইন)"),
-                new FieldDef("quote2", "উক্তি (লাল লাইন)"),
-                new FieldDef("name", "নাম"),
-                new FieldDef("title", "পদবি", title: true)),
-            new TypeDef("condolence", "শোক বার্তা", "card",
-                new FieldDef("deceased", "মরহুমের নাম"),
-                new FieldDef("dua", "দোয়ার লাইন", multi: true),
-                new FieldDef("name", "শোক প্রকাশকারীর নাম"),
-                new FieldDef("title", "পদবি", title: true)),
-            new TypeDef("congratulations", "অভিনন্দন কার্ড", "card",
-                new FieldDef("headline", "শিরোনাম"),
-                new FieldDef("sub", "শুভেচ্ছা লাইন"),
-                new FieldDef("name", "নাম"),
-                new FieldDef("title", "পদবি", title: true)),
-            new TypeDef("greetings", "শুভেচ্ছা কার্ড", "card",
-                new FieldDef("occasion", "উপলক্ষ"),
-                new FieldDef("headline", "বড় শিরোনাম"),
-                new FieldDef("name", "নাম"),
-                new FieldDef("title", "পদবি", title: true)),
-            new TypeDef("invitation", "আমন্ত্রণ পোস্টার", "card",
-                new FieldDef("headline", "শিরোনাম"),
-                new FieldDef("programme", "কর্মসূচির নাম"),
-                new FieldDef("chief", "প্রধান অতিথি"),
-                new FieldDef("chair", "সভাপতি"),
-                new FieldDef("datetime", "তারিখ ও সময়"),
-                new FieldDef("place", "স্থান"),
-                new FieldDef("note", "নিচের লাইন")) { HasPhoto = false },
-            new TypeDef("video-square", "ভিডিও বর্গ (১:১)", "video",
-                new FieldDef("quote1", "উক্তি (প্রথম লাইন)"),
-                new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)"),
-                new FieldDef("name", "নাম"),
-                new FieldDef("title", "পদবি", title: true),
-                new FieldDef("chip", "স্থান, তারিখ (লাল চিপ)")),
-            new TypeDef("video-vertical", "ভিডিও রিলস (৯:১৬)", "video",
-                new FieldDef("headline", "শিরোনাম"),
-                new FieldDef("quote1", "উক্তি"),
-                new FieldDef("name", "নাম"),
-                new FieldDef("title", "পদবি", title: true),
-                new FieldDef("date", "তারিখ")),
-            new TypeDef("thumbnail", "ভিডিও থাম্বনেইল", "card",
-                new FieldDef("t1", "শিরোনাম লাইন ১"),
-                new FieldDef("t2", "শিরোনাম লাইন ২ (হলুদ)"),
-                new FieldDef("t3", "শিরোনাম লাইন ৩"),
-                new FieldDef("badge", "লাল ব্যাজের লেখা")),
-            new TypeDef("titlecard", "টাইটেল কার্ড", "card",
-                new FieldDef("programme", "কর্মসূচির নাম")) { HasPhoto = false },
-            new TypeDef("notice", "A4 বিজ্ঞপ্তি", "notice",
-                new FieldDef("memo", "স্মারক নং"),
-                new FieldDef("date", "তারিখ"),
-                new FieldDef("headline", "শিরোনাম"),
-                new FieldDef("subject", "বিষয়"),
-                new FieldDef("body1", "মূল লেখা (প্রথম অনুচ্ছেদ)", multi: true),
-                new FieldDef("body2", "দ্বিতীয় অনুচ্ছেদ", multi: true),
-                new FieldDef("signname", "স্বাক্ষরকারীর নাম"),
-                new FieldDef("signtitle", "স্বাক্ষরকারীর পদবি", title: true)) { HasPhoto = false },
-        };
-        public static TypeDef ById(string id)
-        {
-            foreach (var t in Types) if (t.Id == id) return t;
-            return Types[0];
-        }
-    }
-
     public partial class MainForm : Form
     {
         readonly string _baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -283,22 +190,22 @@ namespace BanshkhaliJamaatStudio
             ClearContent();
             Heading("হোম — " + Orgs.Names[_org], 18);
             var info = new Label {
-                Text = "কেন্দ্রীয় অফিসিয়াল স্টাইলে ফটোকার্ড, ভিডিও ও বিজ্ঞপ্তি বানান। " +
+                Text = "কেন্দ্রীয় অফিসিয়াল স্টাইলে ৩০টি বর্গ ডিজাইন (সংবাদ, কর্মসূচি, কার্ড, থাম্বনেইল), ভিডিও ও বিজ্ঞপ্তি বানান। " +
                        "বাম দিক থেকে সংগঠন বেছে নিন, তারপর ডিজাইন বেছে নিন।",
                 Location = new Point(24, 58), Width = 860, Height = 40
             };
             _content.Controls.Add(info);
             int y = 112;
-            foreach (string module in new[] { "card", "video", "notice" }) {
+            foreach (string group in Catalog.Groups) {
                 var h = new Label {
-                    Text = module == "card" ? "ফটোকার্ড" : module == "video" ? "ভিডিও" : "বিজ্ঞপ্তি",
+                    Text = group,
                     Location = new Point(24, y), AutoSize = true,
                     Font = new Font("Segoe UI", 13f, FontStyle.Bold), ForeColor = Renderer.Green2
                 };
                 _content.Controls.Add(h); y += 34;
                 int x = 24;
                 foreach (var t in Catalog.Types) {
-                    if (t.Module != module) continue;
+                    if (t.Group != group) continue;
                     var captured = t;
                     var b = new Button {
                         Text = t.Name, Location = new Point(x, y), Width = 196, Height = 56,
@@ -307,7 +214,7 @@ namespace BanshkhaliJamaatStudio
                         Font = new Font("Segoe UI", 10.5f)
                     };
                     b.FlatAppearance.BorderColor = Renderer.Gold;
-                    b.Click += (s, e) => BuildMaker(captured);
+                    b.Click += (s2, e) => BuildMaker(captured);
                     _content.Controls.Add(b);
                     x += 208;
                     if (x > 860) { x = 24; y += 66; }

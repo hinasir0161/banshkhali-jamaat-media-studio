@@ -150,6 +150,39 @@ class Harness
             Console.WriteLine("ARGS:" + FfmpegArgs.BuildVideoExport(
                 args[1], args[2], args[3], 1080, 1080, 0, 0, 1080, 669, 0, 0, true, false));
 
+
+        // v0.2.0 catalog: 30 square designs + landscape thumb/title + video + notice
+        Check("version 0.2.0", AppInfo.Version == "0.2.0");
+        Check("catalog total 35", Catalog.Types.Length == 35);
+        int news=0, prog=0, card=0, thumb=0, video=0, notice=0;
+        var ids = new HashSet<string>();
+        bool defaultsOk = true;
+        foreach (var t in Catalog.Types) {
+            ids.Add(t.Id);
+            if (t.Group=="সংবাদ") news++; else if (t.Group=="কর্মসূচি") prog++;
+            else if (t.Group=="কার্ড") card++; else if (t.Group=="থাম্বনেইল") thumb++;
+            else if (t.Group=="ভিডিও") video++; else if (t.Group=="বিজ্ঞপ্তি") notice++;
+            foreach (var fd in t.Fields) if (fd.Key.Length==0 || fd.Label.Length==0) defaultsOk=false;
+        }
+        Check("groups 10/10/7/5/2/1", news==10 && prog==10 && card==7 && thumb==5 && video==2 && notice==1);
+        Check("30 square designs", news+prog+card+3 == 30);
+        Check("unique ids", ids.Count == 35);
+        Check("field keys/labels present", defaultsOk);
+        Check("thumbnails 4 sizes present", ids.Contains("thumbnail") && ids.Contains("thumbnail-square")
+            && ids.Contains("thumbnail-portrait") && ids.Contains("thumbnail-reels"));
+        Check("old quote-square maps to quote", Catalog.MapOldId("quote-square")=="quote"
+            && Catalog.ById("quote-square").Id=="quote");
+        Check("legacy landscape detected", Catalog.IsLegacyLandscape("programme")
+            && Catalog.IsLegacyLandscape("invitation") && !Catalog.IsLegacyLandscape("news"));
+        Check("unknown id safe fallback", Catalog.ById("no-such").Id=="programme");
+        bool newsFields=false;
+        foreach (var fd in Catalog.ById("news").Fields)
+            if (fd.Key=="h2" && fd.Default=="পরিদর্শন করলেন") newsFields=true;
+        Check("news demo defaults", newsFields);
+        bool titleDropdown=false;
+        foreach (var fd in Catalog.ById("news").Fields) if (fd.IsTitle) titleDropdown=true;
+        Check("news has পদবি dropdown field", titleDropdown);
+
         Console.WriteLine("RESULT pass=" + _pass + " fail=" + _fail);
         return _fail == 0 ? 0 : 1;
     }

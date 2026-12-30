@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.1.1";
+        public const string Version = "0.2.0";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -213,6 +213,223 @@ namespace BanshkhaliJamaatStudio
                 if (a[i].Title != b[i].Title || (a[i].Name ?? "") != (b[i].Name ?? "")
                     || (a[i].PhotoPath ?? "") != (b[i].PhotoPath ?? "")) return false;
             return true;
+        }
+    }
+
+
+    // ---------- design catalog (v0.2.0 square-first) ----------
+    public class FieldDef
+    {
+        public string Key, Label, Default;
+        public bool Multiline, IsTitle;
+        public FieldDef(string k, string l, string def = "", bool multi = false, bool title = false)
+        { Key = k; Label = l; Default = def; Multiline = multi; IsTitle = title; }
+    }
+    public class TypeDef
+    {
+        public string Id, Name, Module, Group;
+        public FieldDef[] Fields;
+        public bool HasPhoto = true;
+        public TypeDef(string id, string name, string module, string group, params FieldDef[] f)
+        { Id = id; Name = name; Module = module; Group = group; Fields = f; }
+    }
+
+    public static class Catalog
+    {
+        static FieldDef[] NewsFields(string kicker, string h1, string h2, string sub, string h3 = null)
+        {
+            var list = new List<FieldDef> {
+                new FieldDef("chip", "তারিখ/স্থান (লাল চিপ)", "বাঁশখালী, তারিখ এখানে বসবে"),
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", kicker),
+                new FieldDef("h1", "শিরোনাম লাইন ১", h1),
+                new FieldDef("h2", "শিরোনাম লাইন ২ (বড়/রঙিন)", h2) };
+            if (h3 != null) list.Add(new FieldDef("h3", "শিরোনাম লাইন ৩", h3));
+            list.Add(new FieldDef("sub", "নিচের লাইন", sub));
+            list.Add(new FieldDef("name", "নাম (ঐচ্ছিক, বসালে কার্ডে দেখাবে)"));
+            list.Add(new FieldDef("title", "পদবি", title: true));
+            return list.ToArray();
+        }
+        static FieldDef[] ThumbFields(string t2 = "পরিদর্শনে", string t3 = "সংসদ সদস্য")
+        {
+            return new[] {
+                new FieldDef("chip", "লাল চিপের লেখা", "বাঁশখালী"),
+                new FieldDef("t1", "শিরোনাম লাইন ১", "সড়ক নির্মাণকাজ"),
+                new FieldDef("t2", "শিরোনাম লাইন ২ (হলুদ)", t2),
+                new FieldDef("t3", "শিরোনাম লাইন ৩", t3) };
+        }
+
+        public static readonly string[] Groups =
+            { "সংবাদ", "কর্মসূচি", "কার্ড", "থাম্বনেইল", "ভিডিও", "বিজ্ঞপ্তি" };
+
+        public static readonly TypeDef[] Types = {
+            // সংবাদ (10 square)
+            new TypeDef("news", "সংবাদ কার্ড", "card", "সংবাদ",
+                NewsFields("সংবাদ", "বাঁশখালীতে সড়ক নির্মাণকাজ", "পরিদর্শন করলেন",
+                    "নাম এখানে বসবে, পদবি এখানে বসবে", "সংসদ সদস্য")),
+            new TypeDef("news-visit", "পরিদর্শন/সফর", "card", "সংবাদ",
+                NewsFields("পরিদর্শন", "উন্নয়নকাজ পরিদর্শনে", "নাম এখানে বসবে",
+                    "স্থানের নাম এখানে বসবে")),
+            new TypeDef("news-inauguration", "উদ্বোধন/ভিত্তিপ্রস্তর", "card", "সংবাদ",
+                NewsFields("উদ্বোধন", "ভিত্তিপ্রস্তর স্থাপন ও", "শুভ উদ্বোধন",
+                    "প্রকল্পের নাম এখানে বসবে  ।  উদ্বোধন করেন: নাম এখানে বসবে")),
+            new TypeDef("news-meeting", "সভা/সমাবেশ", "card", "সংবাদ",
+                NewsFields("সভা-সমাবেশ", "আলোচনা সভা ও", "সমাবেশ অনুষ্ঠিত",
+                    "প্রধান অতিথি: নাম এখানে বসবে  ।  সভাপতি: নাম এখানে বসবে")),
+            new TypeDef("news-rally", "মিছিল/বিক্ষোভ", "card", "সংবাদ",
+                NewsFields("মিছিল-বিক্ষোভ", "বিক্ষোভ মিছিল ও", "প্রতিবাদ সমাবেশ",
+                    "দাবির বিষয় এখানে বসবে (নমুনা লেখা)")),
+            new TypeDef("news-press", "প্রেস ব্রিফিং", "card", "সংবাদ",
+                NewsFields("প্রেস ব্রিফিং", "সংবাদ সম্মেলনে", "নাম এখানে বসবে",
+                    "বক্তব্যের বিষয় এখানে বসবে")),
+            new TypeDef("news-statement", "বিবৃতি/প্রতিবাদ", "card", "সংবাদ",
+                NewsFields("বিবৃতি", "ঘটনার তীব্র", "নিন্দা ও প্রতিবাদ",
+                    "বিবৃতি দিয়েছেন: নাম এখানে বসবে, পদবি এখানে বসবে")),
+            new TypeDef("news-service", "সেবামূলক/ত্রাণ", "card", "সংবাদ",
+                NewsFields("সেবামূলক কাজ", "অসহায় পরিবারের মাঝে", "ত্রাণ বিতরণ",
+                    "স্থানের নাম এখানে বসবে  ।  উপস্থিত ছিলেন: নাম এখানে বসবে")),
+            new TypeDef("news-visit-sick", "অসুস্থকে দেখতে যাওয়া", "card", "সংবাদ",
+                NewsFields("খোঁজখবর", "অসুস্থ নেতার খোঁজখবর", "নিলেন নাম এখানে বসবে",
+                    "দ্রুত সুস্থতা কামনা করে দোয়া করা হয় (নমুনা লেখা)")),
+            new TypeDef("news-janaza", "জানাজা/দোয়া", "card", "সংবাদ",
+                NewsFields("জানাজা ও দোয়া", "জানাজা ও দোয়া মাহফিল", "",
+                    "মরহুমের নাম এখানে বসবে  ।  সময় ও স্থান এখানে বসবে")),
+            // কর্মসূচি (10 square)
+            new TypeDef("seminar", "সেমিনার", "card", "কর্মসূচি",
+                NewsFields("সেমিনার", "আলোচনা সভা ও", "সেমিনার",
+                    "বিষয় এখানে বসবে  ।  প্রধান আলোচক: নাম এখানে বসবে")),
+            new TypeDef("training", "প্রশিক্ষণ কর্মশালা", "card", "কর্মসূচি",
+                NewsFields("প্রশিক্ষণ", "প্রশিক্ষণ কর্মশালা", "",
+                    "তারিখ ও স্থান এখানে বসবে  ।  প্রশিক্ষক: নাম এখানে বসবে")),
+            new TypeDef("iftar", "ইফতার মাহফিল", "card", "কর্মসূচি",
+                NewsFields("ইফতার মাহফিল", "ইফতার ও দোয়া", "মাহফিল অনুষ্ঠিত",
+                    "স্থানের নাম এখানে বসবে  ।  প্রধান অতিথি: নাম এখানে বসবে")),
+            new TypeDef("sports", "ক্রীড়া প্রতিযোগিতা", "card", "কর্মসূচি",
+                NewsFields("ক্রীড়া", "ক্রীড়া প্রতিযোগিতা", "ফাইনাল ও পুরস্কার বিতরণ",
+                    "স্থানের নাম এখানে বসবে")),
+            new TypeDef("cultural", "সাংস্কৃতিক অনুষ্ঠান", "card", "কর্মসূচি",
+                NewsFields("সাংস্কৃতিক অনুষ্ঠান", "সাংস্কৃতিক অনুষ্ঠান", "",
+                    "পরিবেশনায়: দলের নাম এখানে বসবে  ।  স্থান এখানে বসবে")),
+            new TypeDef("tree", "বৃক্ষরোপণ/পরিচ্ছন্নতা", "card", "কর্মসূচি",
+                NewsFields("অভিযান", "বৃক্ষরোপণ ও পরিচ্ছন্নতা", "অভিযান",
+                    "স্থানের নাম এখানে বসবে")),
+            new TypeDef("blood", "রক্তদান কর্মসূচি", "card", "কর্মসূচি",
+                NewsFields("রক্তদান", "স্বেচ্ছায় রক্তদান", "কর্মসূচি",
+                    "তারিখ ও স্থান এখানে বসবে")),
+            new TypeDef("scholarship", "বৃত্তি/পুরস্কার", "card", "কর্মসূচি",
+                NewsFields("বৃত্তি ও পুরস্কার", "মেধাবী শিক্ষার্থীদের", "বৃত্তি প্রদান",
+                    "প্রধান অতিথি: নাম এখানে বসবে")),
+            new TypeDef("welcome", "স্বাগতম/সংবর্ধনা", "card", "কর্মসূচি",
+                NewsFields("স্বাগতম", "স্বাগতম ও সংবর্ধনা", "",
+                    "নাম এখানে বসবে  ।  পদবি এখানে বসবে")),
+            new TypeDef("farewell", "বিদায় সংবর্ধনা", "card", "কর্মসূচি",
+                NewsFields("বিদায় সংবর্ধনা", "বিদায় সংবর্ধনা", "",
+                    "নাম এখানে বসবে  ।  দীর্ঘদিনের অবদানের জন্য কৃতজ্ঞতা (নমুনা লেখা)")),
+            // কার্ড (7 square)
+            new TypeDef("programme", "কর্মসূচি কার্ড", "card", "কার্ড",
+                new FieldDef("chip", "তারিখ (লাল চিপ)", "তারিখ এখানে বসবে"),
+                new FieldDef("title1", "শিরোনাম (প্রথম লাইন)", "কর্মসূচির শিরোনাম"),
+                new FieldDef("title2", "শিরোনাম (হলুদ বড় লাইন)", "এখানে বসবে"),
+                new FieldDef("datetime", "সময়", "সময় এখানে বসবে"),
+                new FieldDef("place", "স্থান", "স্থানের নাম এখানে বসবে")),
+            new TypeDef("quote", "বক্তব্য কার্ড", "card", "কার্ড",
+                new FieldDef("chip", "স্থান, তারিখ (লাল চিপ)", "বাঁশখালী, তারিখ এখানে বসবে"),
+                new FieldDef("quote1", "উক্তি (প্রথম লাইন)", "“বক্তব্যের মূল উক্তি এখানে বসবে,"),
+                new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
+                new FieldDef("name", "নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true)),
+            new TypeDef("condolence", "শোক বার্তা", "card", "কার্ড",
+                new FieldDef("deceased", "মরহুমের নাম", "নাম এখানে বসবে"),
+                new FieldDef("dua", "দোয়ার লাইন",
+                    "আল্লাহ তায়ালা মরহুমকে জান্নাতুল ফেরদাউস নসিব করুন। আমীন।", multi: true),
+                new FieldDef("name", "শোক প্রকাশকারীর নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true)),
+            new TypeDef("congratulations", "অভিনন্দন কার্ড", "card", "কার্ড",
+                new FieldDef("headline", "শিরোনাম", "অভিনন্দন"),
+                new FieldDef("sub", "শুভেচ্ছা লাইন", "নতুন দায়িত্ব পাওয়ায় আন্তরিক শুভেচ্ছা"),
+                new FieldDef("name", "নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true)),
+            new TypeDef("greetings", "শুভেচ্ছা কার্ড", "card", "কার্ড",
+                new FieldDef("occasion", "উপলক্ষ", "পবিত্র ঈদুল ফিতর উপলক্ষে"),
+                new FieldDef("headline", "বড় শিরোনাম", "ঈদ মোবারক"),
+                new FieldDef("name", "নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true)),
+            new TypeDef("invitation", "আমন্ত্রণ কার্ড", "card", "কার্ড",
+                new FieldDef("headline", "শিরোনাম", "আমন্ত্রণ"),
+                new FieldDef("programme", "কর্মসূচির নাম", "কর্মসূচির নাম এখানে বসবে"),
+                new FieldDef("chief", "প্রধান অতিথি", "নাম এখানে বসবে"),
+                new FieldDef("chair", "সভাপতি", "নাম এখানে বসবে"),
+                new FieldDef("datetime", "তারিখ ও সময়", "তারিখ, সময় এখানে বসবে"),
+                new FieldDef("place", "স্থান", "স্থানের নাম এখানে বসবে"),
+                new FieldDef("note", "নিচের লাইন",
+                    "উপস্থিতির অনুরোধসহ আমন্ত্রণ জানানো হলো (নমুনা লেখা)")) { HasPhoto = false },
+            new TypeDef("committee", "কমিটি ঘোষণা", "card", "কার্ড",
+                new FieldDef("headline", "শিরোনাম", "কমিটি ঘোষণা"),
+                new FieldDef("session", "সেশন লাইন", "সেশন এখানে বসবে (নমুনা)"),
+                new FieldDef("rows", "নাম — পদবি (প্রতি লাইনে একজন)",
+                    "নাম এখানে বসবে — আমীর\nনাম এখানে বসবে — নায়েবে আমীর\n" +
+                    "নাম এখানে বসবে — সেক্রেটারি\nনাম এখানে বসবে — যুগ্ম সেক্রেটারি\n" +
+                    "নাম এখানে বসবে — সাংগঠনিক সম্পাদক\nনাম এখানে বসবে — প্রচার সম্পাদক",
+                    multi: true)) { HasPhoto = false },
+            // থাম্বনেইল (4 sizes)
+            new TypeDef("thumbnail", "থাম্বনেইল ল্যান্ডস্কেপ ১২৮০×৭২০", "card", "থাম্বনেইল",
+                new FieldDef("t1", "শিরোনাম লাইন ১", "ভিডিওর"),
+                new FieldDef("t2", "শিরোনাম লাইন ২ (হলুদ)", "শিরোনাম"),
+                new FieldDef("t3", "শিরোনাম লাইন ৩", "এখানে বসবে"),
+                new FieldDef("badge", "লাল ব্যাজের লেখা")),
+            new TypeDef("thumbnail-square", "থাম্বনেইল বর্গ ১০৮০×১০৮০", "card", "থাম্বনেইল",
+                ThumbFields("পরিদর্শনে সংসদ সদস্য", "")),
+            new TypeDef("thumbnail-portrait", "থাম্বনেইল পোর্ট্রেট ১০৮০×১৩৫০", "card", "থাম্বনেইল",
+                ThumbFields()),
+            new TypeDef("thumbnail-reels", "থাম্বনেইল রিলস ১০৮০×১৯২০", "card", "থাম্বনেইল",
+                ThumbFields()),
+            new TypeDef("titlecard", "টাইটেল কার্ড ১৯২০×১০৮০", "card", "থাম্বনেইল",
+                new FieldDef("programme", "কর্মসূচির নাম", "কর্মসূচির নাম এখানে বসবে"))
+                { HasPhoto = false },
+            // ভিডিও
+            new TypeDef("video-square", "ভিডিও বর্গ (১:১)", "video", "ভিডিও",
+                new FieldDef("quote1", "উক্তি (প্রথম লাইন)", "“বক্তব্যের মূল উক্তি এখানে বসবে,"),
+                new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
+                new FieldDef("name", "নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("chip", "স্থান, তারিখ (লাল চিপ)", "স্থান, তারিখ এখানে বসবে")),
+            new TypeDef("video-vertical", "ভিডিও রিলস (৯:১৬)", "video", "ভিডিও",
+                new FieldDef("headline", "শিরোনাম", "ভিডিওর শিরোনাম এখানে বসবে"),
+                new FieldDef("quote1", "উক্তি", "“বক্তব্যের মূল উক্তি এখানে বসবে”"),
+                new FieldDef("name", "নাম", "নাম এখানে বসবে"),
+                new FieldDef("title", "পদবি", title: true),
+                new FieldDef("date", "তারিখ", "তারিখ এখানে বসবে")),
+            // বিজ্ঞপ্তি
+            new TypeDef("notice", "A4 বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
+                new FieldDef("memo", "স্মারক নং"),
+                new FieldDef("date", "তারিখ"),
+                new FieldDef("headline", "শিরোনাম", "বিজ্ঞপ্তি"),
+                new FieldDef("subject", "বিষয়", "বিজ্ঞপ্তির বিষয় এখানে বসবে"),
+                new FieldDef("body1", "মূল লেখা (প্রথম অনুচ্ছেদ)",
+                    "এখানে বিজ্ঞপ্তির মূল লেখা বসবে। সফটওয়্যারে এই জায়গায় আপনি নিজের লেখা লিখবেন, " +
+                    "লেখা অনুযায়ী লাইন আপনাআপনি সাজিয়ে যাবে।", multi: true),
+                new FieldDef("body2", "দ্বিতীয় অনুচ্ছেদ", multi: true),
+                new FieldDef("signname", "স্বাক্ষরকারীর নাম", "নাম এখানে বসবে"),
+                new FieldDef("signtitle", "স্বাক্ষরকারীর পদবি", title: true)) { HasPhoto = false },
+        };
+
+        /* v0.1.x landscape project ids -> v0.2.0 square equivalents. */
+        public static string MapOldId(string id)
+        {
+            if (id == "quote-square") return "quote";
+            foreach (var t in Types) if (t.Id == id) return id;
+            return "programme";
+        }
+        public static bool IsLegacyLandscape(string id)
+        {
+            return id == "programme" || id == "quote" || id == "quote-square"
+                || id == "condolence" || id == "congratulations"
+                || id == "greetings" || id == "invitation";
+        }
+        public static TypeDef ById(string id)
+        {
+            string mapped = MapOldId(id);
+            foreach (var t in Types) if (t.Id == mapped) return t;
+            return Types[0];
         }
     }
 
