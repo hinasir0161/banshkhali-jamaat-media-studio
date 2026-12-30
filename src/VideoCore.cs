@@ -23,6 +23,7 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public double TrimEnd = 0;    // 0 = to end
         [DataMember] public bool Mute = false;
         [DataMember] public int Rotate = 0;        // 0, 90, 180, 270
+        [DataMember] public bool RotateTouched = false; // user set it: probe must not overwrite (M-27)
         public double EffectiveDuration
         {
             get {
@@ -42,7 +43,8 @@ namespace BanshkhaliJamaatStudio
         public ClipItem Clone()
         {
             return new ClipItem { Path = Path ?? "", Duration = Duration, HasAudio = HasAudio,
-                TrimStart = TrimStart, TrimEnd = TrimEnd, Mute = Mute, Rotate = Rotate };
+                TrimStart = TrimStart, TrimEnd = TrimEnd, Mute = Mute, Rotate = Rotate,
+                RotateTouched = RotateTouched };
         }
     }
 
@@ -91,6 +93,11 @@ namespace BanshkhaliJamaatStudio
         /* Bengali warning for overlapping cues / too-long name, or null.
            Previous name must be gone at least 0.3s before the next. */
         public static string Validate(List<SpeakerEntry> list)
+        { return Validate(list, 0); }
+        /* mainDuration > 0 also warns when a name starts after the
+           footage has ended and would never appear (M-31). */
+        public static string Validate(List<SpeakerEntry> list,
+            double mainDuration)
         {
             if (list == null) return null;
             var named = new List<SpeakerEntry>();
@@ -103,6 +110,12 @@ namespace BanshkhaliJamaatStudio
                         + BengaliDate.Digits(s.Duration.ToString("0.#"))
                         + " সেকেন্ড থাকছে — নাম ১০ সেকেন্ডের বেশি থাকা ঠিক নয়, "
                         + "সাধারণত ৬ সেকেন্ডই যথেষ্ট।";
+            if (mainDuration > 0)
+                foreach (var s in named)
+                    if (s.Start >= mainDuration)
+                        return "সতর্কবার্তা: \"" + s.Name.Trim()
+                            + "\"-এর নাম ভিডিও শেষ হওয়ার পরে বসানো হয়েছে — "
+                            + "এই নাম কখনোই দেখা যাবে না। শুরুর সময় কমান।";
             for (int i = 1; i < named.Count; i++) {
                 double gap = named[i].Start - named[i - 1].End;
                 if (gap < 0.3)
@@ -136,7 +149,7 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public bool LogoOn = true;
         [DataMember] public int LogoPos = 0;         // 0 right, 1 left
         [DataMember] public int LogoSize = 1;        // 0 small, 1 medium, 2 large
-        [DataMember] public int Quality = 1;         // 0 small, 1 normal, 2 high
+        [DataMember] public int Quality = 0;         // 0 fast (recommended, weak PC), 1 normal, 2 high
         [DataMember] public double TitleDur = 3;     // intro card (blueprint 3s)
         [DataMember] public double OutroDur = 3.5;   // outro card (blueprint 3.5s)
         [DataMember] public double LowerStart = 1;   // legacy single-speaker
@@ -155,7 +168,7 @@ namespace BanshkhaliJamaatStudio
             Volume = Math.Max(0, Math.Min(1.5, Volume));
             if (LogoPos < 0 || LogoPos > 1) LogoPos = 0;
             if (LogoSize < 0 || LogoSize > 2) LogoSize = 1;
-            if (Quality < 0 || Quality > 2) Quality = 1;
+            if (Quality < 0 || Quality > 2) Quality = 0;
             if (double.IsNaN(TitleDur) || TitleDur < 0) TitleDur = 3;
             if (double.IsNaN(OutroDur) || OutroDur < 0) OutroDur = 3.5;
             if (double.IsNaN(LowerStart) || LowerStart < 0) LowerStart = 1;
@@ -377,6 +390,41 @@ namespace BanshkhaliJamaatStudio
         public string OutputPath;
         public double MainDuration
         { get { double t = 0; foreach (var c in Clips) t += c.EffectiveDuration; return t; } }
+        /* Export-blocking problems in Bengali (M-24): unknown
+           duration, impossible trim, speaker after the end. Empty
+           list = safe to export. */
+        public List<string> Validate()
+        {
+            var errors = new List<string>();
+            if (Clips == null || Clips.Count == 0) {
+                errors.Add("কোনো ভিডিও ক্লিপ যোগ করা হয়নি।");
+                return errors;
+            }
+            for (int i = 0; i < Clips.Count; i++) {
+                var c = Clips[i];
+                string n = BengaliDate.Digits((i + 1).ToString());
+                if (c == null || string.IsNullOrEmpty(c.Path)) {
+                    errors.Add(n + " নম্বর ক্লিপটি ঠিক নেই।");
+                    continue;
+                }
+                if (c.Duration <= 0)
+                    errors.Add(n + " নম্বর ক্লিপের দৈর্ঘ্য জানা যায়নি "
+                        + "(probe হয়নি বা ফাইলটি পড়া যায়নি) — ক্লিপটি বাদ "
+                        + "দিয়ে আবার যোগ করুন।");
+                else if (c.TrimStart >= c.Duration)
+                    errors.Add(n + " নম্বর ক্লিপের trim শুরুর সময় "
+                        + "ক্লিপের দৈর্ঘ্যের চেয়ে বেশি — শুরুর সময় কমান।");
+                else if (c.TrimEnd > 0 && c.TrimEnd <= c.TrimStart + 0.05)
+                    errors.Add(n + " নম্বর ক্লিপের trim শেষের সময় শুরুর "
+                        + "সময়ের পরে হতে হবে (অথবা 0 = শেষ পর্যন্ত)।");
+            }
+            string speakerWarning = SpeakerTiming.Validate(
+                Speakers, MainDuration);
+            if (speakerWarning != null
+                && speakerWarning.Contains("কখনোই দেখা যাবে না"))
+                errors.Add(speakerWarning);
+            return errors;
+        }
         public double TotalDuration
         {
             get {
@@ -422,7 +470,7 @@ namespace BanshkhaliJamaatStudio
             string sweep = "((mod(T\\,30)-27.5)/1.1)*(" + (w + h) + ")";
             string alpha = "if(lt(pow(X-" + cx + "\\,2)+pow(Y-" + cy + "\\,2)\\,pow(" + r
                 + "\\,2))\\,165*exp(-pow((X+Y-" + sweep + ")/30\\,2))\\,0)";
-            return "color=c=white:s=" + w + "x" + h + ":r=30,format=rgba,"
+            return "color=c=white:s=" + w + "x" + h + ":r=15,format=rgba,"
                  + "geq=r=255:g=255:b=255:a='" + alpha + "'";
         }
         public static string LogoShineEnable()
@@ -462,7 +510,7 @@ namespace BanshkhaliJamaatStudio
             bool speaker = l.Kind.StartsWith("speaker") || l.Kind == "lower";
             // Animation OFF: no movement, but the timing window stays —
             // the name/headline still leaves on schedule (blueprint rule).
-            if (!o.Animation || l.Kind == "backdrop" || l.Kind == "tickerbar")
+            if (!o.Animation || l.Kind == "backdrop")
                 return "[" + inLabel + "][" + layerLabel + "]overlay=" + l.X + ":" + l.Y
                      + enable + ":shortest=1[" + outLabel + "]";
             if (speaker) {
@@ -507,20 +555,31 @@ namespace BanshkhaliJamaatStudio
                          + "-overlay_w/2':y='" + cy + "-overlay_h/2'" + enable
                          + ":shortest=1[" + outLabel + "]";
                 }
-                case "lowerline": {
-                    string u = UIn(l, 0.5);
-                    return "[" + layerLabel + "]" + FadeAlpha(l, 0.5, 0.5)
-                         + ",scale=w='max(2\\,iw*" + Ease(u)
-                         + ")':h=ih:eval=frame[" + layerLabel + "s];"
-                         + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
-                         + ":" + l.Y + enable + ":shortest=1[" + outLabel + "]";
-                }
-                case "ticker": {
-                    var spec = VideoDesigns.Spec(plan.DesignId);
+                case "tickerbar": {
+                    // bar fades in with its ticker text (M-34)
                     return "[" + layerLabel + "]format=rgba,"
                          + "fade=t=in:st=0:d=0.5:alpha=1[" + layerLabel + "s];"
-                         + "[" + inLabel + "][" + layerLabel + "s]overlay=x='"
-                         + spec.W + "-mod(t*150\\," + (spec.W + l.W) + ")':y=" + l.Y
+                         + "[" + inLabel + "][" + layerLabel + "s]overlay="
+                         + l.X + ":" + l.Y + ":shortest=1[" + outLabel + "]";
+                }
+                case "ticker": {
+                    // Starts ON screen (text beginning visible at t=0),
+                    // scrolls left inside the viewport right of the
+                    // place label — never over it (M-03). Speed scales
+                    // with text length so one loop takes ~8-30s.
+                    var spec = VideoDesigns.Spec(plan.DesignId);
+                    int viewW = Math.Max(200, spec.W - l.X);
+                    double speed = Math.Max(80, Math.Min(220,
+                        (l.W + viewW) / 24.0));
+                    string cropX = "mod(t*" + N(speed) + "\\,"
+                        + (l.W + viewW) + ")";
+                    return "[" + layerLabel + "]format=rgba,"
+                         + "fade=t=in:st=0:d=0.5:alpha=1,"
+                         + "pad=iw+" + viewW + ":ih:0:0:color=black@0,"
+                         + "crop=w=" + viewW + ":h=ih:x='" + cropX + "'"
+                         + "[" + layerLabel + "s];"
+                         + "[" + inLabel + "][" + layerLabel + "s]overlay=x="
+                         + l.X + ":y=" + l.Y
                          + ":shortest=1[" + outLabel + "]";
                 }
                 case "titletext": {
@@ -555,6 +614,9 @@ namespace BanshkhaliJamaatStudio
             int inputIdx = 0;
             var clipInput = new List<int>();
             foreach (var c in plan.Clips) {
+                // rotation is applied explicitly via transpose below;
+                // ffmpeg must not autorotate as well (M-26 double-rotate)
+                sb.Append("-noautorotate ");
                 if (c.TrimStart > 0.01) sb.Append("-ss ").Append(N(c.TrimStart)).Append(' ');
                 double eff = c.EffectiveDuration;
                 if (eff > 0.05) sb.Append("-t ").Append(N(eff)).Append(' ');
@@ -605,12 +667,17 @@ namespace BanshkhaliJamaatStudio
                       + ":(ow-iw)/2:(oh-ih)/2:color=0x072C1E";
                 f.Add("[" + clipInput[i] + ":v]" + rot + fit
                     + ",fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v" + i + "]");
+                // pad/trim every segment to its exact effective length
+                // so short audio can never desync later clips (M-25)
+                string aFit = ",apad,atrim=0:" + N(Math.Max(0.1, c.EffectiveDuration))
+                    + ",asetpts=PTS-STARTPTS";
                 if (c.HasAudio)
                     f.Add("[" + clipInput[i] + ":a]aresample=48000,"
                         + "aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,"
-                        + "volume=" + (c.Mute ? "0" : "1") + "[a" + i + "]");
+                        + "volume=" + (c.Mute ? "0" : "1") + aFit + "[a" + i + "]");
                 else
-                    f.Add("[" + silenceInput["clip" + i] + ":a]asetpts=PTS-STARTPTS[a" + i + "]");
+                    f.Add("[" + silenceInput["clip" + i] + ":a]asetpts=PTS-STARTPTS"
+                        + aFit + "[a" + i + "]");
             }
             var concatIn = new StringBuilder();
             for (int i = 0; i < plan.Clips.Count; i++)
@@ -686,8 +753,11 @@ namespace BanshkhaliJamaatStudio
                         + ",fade=t=out:st=" + N(Math.Max(0, total - fd)) + ":d=" + N(fd) + ",";
             }
             f.Add(vChain + "format=yuv420p[vout]");
-            string aChain = "[" + finalA + "]volume=" + N(Math.Max(0, Math.Min(1.5, o.Volume)));
+            // volume AFTER loudnorm, else loudnorm normalizes the
+            // user's volume away and the slider does nothing (M-25)
+            string aChain = "[" + finalA + "]aresample=48000";
             if (o.Loudnorm) aChain += ",loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000";
+            aChain += ",volume=" + N(Math.Max(0, Math.Min(1.5, o.Volume)));
             if (o.Fade) {
                 double fd = Math.Min(0.6, total / 4);
                 aChain += ",afade=t=in:st=0:d=" + N(fd)
@@ -758,7 +828,7 @@ namespace BanshkhaliJamaatStudio
                         + N(logo.H / 2.0) + "\\,2)\\,pow(" + N(Math.Min(logo.W, logo.H) / 2.0)
                         + "\\,2))\\,170*exp(-pow((X+Y-" + sweep + ")/34\\,2))\\,0)";
                     parts.Add("color=c=white:s=" + logo.W + "x" + logo.H
-                        + ":r=30,format=rgba,geq=r=255:g=255:b=255:a='" + alpha
+                        + ":r=15,format=rgba,geq=r=255:g=255:b=255:a='" + alpha
                         + "'[" + outLabel + "sh]");
                     parts.Add("[" + cur + "][" + outLabel + "sh]overlay=" + logo.X + ":"
                         + logo.Y + ":enable='between(t\\,1.0\\,1.9)':shortest=1["
@@ -776,7 +846,13 @@ namespace BanshkhaliJamaatStudio
 
         // ---------- probe parsing ----------
         public class ProbeResult
-        { public double Duration; public bool HasAudio; public int Width, Height, Rotation; }
+        {
+            public double Duration; public bool HasAudio;
+            public int Width, Height, Rotation;
+            /* Correction to apply, 0/90/180/270 (M-26). */
+            public int NormalizedRotation
+            { get { return ((Rotation % 360) + 360) % 360; } }
+        }
         public static ProbeResult ParseProbe(string ffmpegStderr)
         {
             var r = new ProbeResult();
@@ -801,6 +877,19 @@ namespace BanshkhaliJamaatStudio
             var rot = System.Text.RegularExpressions.Regex.Match(ffmpegStderr,
                 @"rotate\s*:\s*(-?\d+)");
             if (rot.Success) int.TryParse(rot.Groups[1].Value, out r.Rotation);
+            else {
+                // modern phone files carry displaymatrix side data
+                var dm = System.Text.RegularExpressions.Regex.Match(
+                    ffmpegStderr, @"rotation of (-?\d+(?:\.\d+)?) degrees");
+                double deg;
+                if (dm.Success && double.TryParse(dm.Groups[1].Value,
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out deg))
+                    // displaymatrix angle is counter-clockwise; the
+                    // correction we apply is clockwise
+                    r.Rotation = (int)Math.Round(-deg);
+            }
             return r;
         }
 
@@ -808,13 +897,30 @@ namespace BanshkhaliJamaatStudio
         public class ProgressState
         {
             public double OutTimeSec = 0, Speed = 0; public bool Done = false;
+            double _smoothSpeed = 0;
+            public double SmoothSpeed { get { return _smoothSpeed; } }
+            public void NoteSpeed(double speed)
+            {
+                if (speed <= 0) return;
+                Speed = speed;
+                // EMA so ETA doesn't flip wildly (m-15)
+                _smoothSpeed = _smoothSpeed <= 0 ? speed
+                    : _smoothSpeed * 0.7 + speed * 0.3;
+            }
             public double Percent(double total)
-            { return total <= 0 ? 0 : Math.Min(100, OutTimeSec / total * 100); }
+            {
+                if (total <= 0) return 0;
+                double p = OutTimeSec / total * 100;
+                // never sit at 100 before ffmpeg says done
+                return Done ? 100 : Math.Min(99.5, p);
+            }
             public double EtaSec(double total)
             {
                 if (Done) return 0;
-                if (Speed <= 0.01 || total <= OutTimeSec) return -1;
-                return (total - OutTimeSec) / Speed;
+                double sp = _smoothSpeed > 0.01 ? _smoothSpeed : Speed;
+                if (sp <= 0.01) return -1;
+                if (total <= OutTimeSec) return 1; // finishing up
+                return (total - OutTimeSec) / sp;
             }
         }
         public static bool ParseProgressLine(string line, ProgressState st)
@@ -836,7 +942,7 @@ namespace BanshkhaliJamaatStudio
                 double sp;
                 if (double.TryParse(v, System.Globalization.NumberStyles.Any,
                     System.Globalization.CultureInfo.InvariantCulture, out sp)) {
-                    st.Speed = sp; return true;
+                    st.NoteSpeed(sp); return true;
                 }
             } else if (line == "progress=end") { st.Done = true; return true; }
             return false;
@@ -854,6 +960,10 @@ namespace BanshkhaliJamaatStudio
         {
             if (sec < 0) sec = 0;
             long s = (long)Math.Round(sec);
+            if (s >= 3600) // h:mm:ss over one hour (m-14)
+                return BengaliDate.Digits((s / 3600).ToString()) + ":"
+                     + BengaliDate.Digits(((s % 3600) / 60).ToString("00"))
+                     + ":" + BengaliDate.Digits((s % 60).ToString("00"));
             return BengaliDate.Digits((s / 60).ToString()) + ":"
                  + BengaliDate.Digits((s % 60).ToString("00"));
         }

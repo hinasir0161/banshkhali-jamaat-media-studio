@@ -89,8 +89,19 @@ namespace BanshkhaliJamaatStudio
         Dictionary<string, string> _settings;
         TitleStoreData _titles;
         int _org;
+        /* Maker sets this while it changes the org combo itself, so
+           the handler does not rebuild a second time (v0.9.0 M-10). */
+        bool _suppressOrgHandler;
         Image _defaultLogo;
         readonly Dictionary<int, Image> _orgLogos = new Dictionary<int, Image>();
+        /* Cached logo source file + its write ticks per org, so a
+           logo file replaced on disk is reloaded instead of serving
+           the stale bitmap forever (v0.9.0 M-21/m-21). */
+        readonly Dictionary<int, string> _orgLogoPaths =
+            new Dictionary<int, string>();
+        readonly Dictionary<int, long> _orgLogoTicks =
+            new Dictionary<int, long>();
+        bool _startupUpdateChecking;
 
         Panel _nav, _content;
         ComboBox _orgCombo;
@@ -135,7 +146,6 @@ namespace BanshkhaliJamaatStudio
         readonly System.Collections.Generic.List<Control> _exportLockedControls =
             new System.Collections.Generic.List<Control>();
         System.Collections.Generic.Dictionary<string, TextBox> _settingsBoxes;
-        ComboBox _settingsSizeCombo;
         string _lastExportPath = "";
         // preview player (WMP ActiveX with frame-preview fallback)
         Panel _previewPanel;
@@ -175,6 +185,7 @@ namespace BanshkhaliJamaatStudio
             _defaultLogo = LoadEmbeddedLogo();
             BuildShell();
             ShowHome();
+            StartStartupHousekeeping();
             FormClosing += (sender, e) => {
                 if (ExportGuard.IsRunning) {
                     e.Cancel = true;
@@ -240,32 +251,177 @@ namespace BanshkhaliJamaatStudio
             } catch { }
         }
 
+        /* Startup housekeeping (v0.9.0 m-18): prune old update
+           backups and, at most once per 24h, check for a newer
+           version in the background. Never blocks startup, never
+           prompts during an export, silent when offline. */
+        void StartStartupHousekeeping()
+        {
+            bool checkDue = true;
+            DateTime last;
+            if (DateTime.TryParse(
+                    IniFile.Get(_settings, "LastUpdateCheck", ""),
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind,
+                    out last)
+                && DateTime.UtcNow - last.ToUniversalTime()
+                    < TimeSpan.FromHours(24))
+                checkDue = false;
+            if (checkDue) {
+                // stamp first so a declined/failed check still
+                // counts towards the 24h throttle
+                _settings["LastUpdateCheck"] =
+                    DateTime.UtcNow.ToString("o",
+                        System.Globalization.CultureInfo.InvariantCulture);
+                try { IniFile.Save(SettingsPath, _settings); } catch { }
+            }
+            _startupUpdateChecking = checkDue;
+            var thread = new Thread(() => {
+                try { UpdateCore.CleanupOldBackups(_baseDir); }
+                catch (Exception ex) {
+                    ErrorLog.Append(_baseDir, "CleanupOldBackups", ex);
+                }
+                if (!checkDue) return;
+                try {
+                    string url = IniFile.Get(_settings,
+                        "UpdateManifestUrl", AppInfo.DefaultManifestUrl);
+                    var manifest = UpdateCore.FetchManifest(url);
+                    bool newer = UpdateCore.CompareVersions(
+                        manifest.version, AppInfo.Version) > 0;
+                    UiInvoke(() => {
+                        _startupUpdateChecking = false;
+                        if (!newer || IsDisposed || _updateBusy) return;
+                        if (ExportGuard.IsRunning) {
+                            // never prompt mid-export; clear the stamp
+                            // so the next launch checks again
+                            _settings["LastUpdateCheck"] = "";
+                            try {
+                                IniFile.Save(SettingsPath, _settings);
+                            } catch { }
+                            return;
+                        }
+                        var answer = MessageBox.Show(
+                            "নতুন সংস্করণ v" + manifest.version
+                            + " পাওয়া গেছে।\n" + manifest.notes
+                            + "\n\nSettings-এ গিয়ে এখনই আপডেট করবেন?",
+                            "আপডেট", MessageBoxButtons.YesNo);
+                        if (answer == DialogResult.Yes) ShowSettings();
+                    });
+                } catch (Exception ex) {
+                    // offline / bad manifest: stay silent, app works
+                    ErrorLog.Append(_baseDir, "StartupUpdateCheck", ex);
+                    UiInvoke(() => { _startupUpdateChecking = false; });
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        /* Recursive teardown for content controls (v0.9.0 M-16/M-18):
+           ClearContent used to drop controls without disposing them,
+           leaking GDI handles/fonts/bitmaps on every navigation.
+           Shared images are spared: the maker photo, cached org
+           logos, the embedded default logo, and gallery thumbnails
+           (owned by the thumb cache, Tag "thumb"). Inherited fonts
+           (the form's or a parent's) are not disposed either. */
+        void DisposeControlRecursive(Control c)
+        {
+            if (c == null) return;
+            var children = new List<Control>();
+            foreach (Control child in c.Controls) children.Add(child);
+            Font ownFont = c.Font;
+            bool fontIsOwn = ownFont != null
+                && !object.ReferenceEquals(ownFont, Font)
+                && (c.Parent == null
+                    || !object.ReferenceEquals(ownFont, c.Parent.Font));
+            var pic = c as PictureBox;
+            Image picImage = pic != null ? pic.Image : null;
+            bool spareImage = picImage == null
+                || object.ReferenceEquals(picImage, _photo)
+                || object.ReferenceEquals(picImage, _defaultLogo)
+                || (c.Tag as string) == "thumb";
+            if (!spareImage)
+                foreach (var logo in _orgLogos.Values)
+                    if (object.ReferenceEquals(picImage, logo)) {
+                        spareImage = true; break;
+                    }
+            var menu = c.ContextMenuStrip;
+            foreach (var child in children) DisposeControlRecursive(child);
+            try { if (menu != null) menu.Dispose(); } catch { }
+            try { c.Dispose(); } catch { }
+            if (!spareImage) try { picImage.Dispose(); } catch { }
+            if (fontIsOwn) try { ownFont.Dispose(); } catch { }
+        }
+
         Image LoadEmbeddedLogo()
         {
             try {
                 var asm = Assembly.GetExecutingAssembly();
-                using (var s = asm.GetManifestResourceStream("logo.png"))
-                using (var ms = new MemoryStream()) {
-                    s.CopyTo(ms); ms.Position = 0;
-                    using (var img = Image.FromStream(ms))
-                        return new Bitmap(img); // standalone, no stream lifetime
+                using (var s = asm.GetManifestResourceStream("logo.png")) {
+                    if (s == null) {
+                        // missing embedded logo must not fail silently
+                        // (v0.9.0 M-37): log it, designs show no logo
+                        ErrorLog.Append(_baseDir, "LoadEmbeddedLogo",
+                            new FileNotFoundException(
+                                "Embedded resource logo.png not found"));
+                        return null;
+                    }
+                    using (var ms = new MemoryStream()) {
+                        s.CopyTo(ms); ms.Position = 0;
+                        using (var img = Image.FromStream(ms))
+                            return new Bitmap(img); // standalone, no stream lifetime
+                    }
                 }
-            } catch { return null; }
+            } catch (Exception ex) {
+                ErrorLog.Append(_baseDir, "LoadEmbeddedLogo", ex);
+                return null;
+            }
+        }
+        void DropCachedOrgLogo(int org)
+        {
+            Image old;
+            if (_orgLogos.TryGetValue(org, out old)) {
+                _orgLogos.Remove(org);
+                try { old.Dispose(); } catch { }
+            }
+            _orgLogoPaths.Remove(org);
+            _orgLogoTicks.Remove(org);
         }
         Image OrgLogo(int org)
         {
-            Image img;
-            if (_orgLogos.TryGetValue(org, out img)) return img;
             string custom = IniFile.Get(_settings, "Logo" + org, "");
             if (custom.Length > 0) {
                 string p = Path.IsPathRooted(custom) ? custom : Path.Combine(_baseDir, custom);
                 if (File.Exists(p)) {
+                    long ticks = 0;
+                    try { ticks = File.GetLastWriteTimeUtc(p).Ticks; }
+                    catch { }
+                    Image img;
+                    string cachedPath; long cachedTicks;
+                    if (_orgLogos.TryGetValue(org, out img)
+                        && _orgLogoPaths.TryGetValue(org, out cachedPath)
+                        && string.Equals(cachedPath, p,
+                            StringComparison.OrdinalIgnoreCase)
+                        && _orgLogoTicks.TryGetValue(org, out cachedTicks)
+                        && cachedTicks == ticks)
+                        return img;
                     try {
                         img = LoadImageUnlocked(p);
-                        _orgLogos[org] = img; return img;
-                    } catch { }
+                        DropCachedOrgLogo(org);
+                        _orgLogos[org] = img;
+                        _orgLogoPaths[org] = p;
+                        _orgLogoTicks[org] = ticks;
+                        return img;
+                    } catch {
+                        // unreadable new file: keep the last good logo
+                        Image cached;
+                        if (_orgLogos.TryGetValue(org, out cached))
+                            return cached;
+                    }
                 }
             }
+            // no (usable) custom logo: drop any stale cache entry
+            DropCachedOrgLogo(org);
             return _defaultLogo;
         }
         /* Load an image without locking its file (stream copy), so it
@@ -275,8 +431,13 @@ namespace BanshkhaliJamaatStudio
             using (var fs = File.OpenRead(path))
             using (var ms = new MemoryStream()) {
                 fs.CopyTo(ms); ms.Position = 0;
-                using (var img = Image.FromStream(ms))
+                using (var img = Image.FromStream(ms)) {
+                    // phone photos carry EXIF orientation; without this
+                    // portrait shots render sideways (v0.9.0 M-17)
+                    try { Renderer.ApplyExifOrientation(img); }
+                    catch { }
                     return new Bitmap(img);
+                }
             }
         }
         string PageName(int org)
@@ -336,9 +497,13 @@ namespace BanshkhaliJamaatStudio
             _orgCombo.Items.AddRange(Orgs.Names);
             _orgCombo.SelectedIndex = _org;
             _orgCombo.SelectedIndexChanged += (s, e) => {
+                if (_suppressOrgHandler) return; // M-10: Maker-driven
                 if (ExportGuard.IsRunning) {
                     // nav is disabled during export; defence in depth
-                    _orgCombo.SelectedIndex = _org;
+                    // (suppress so the revert does not re-enter here)
+                    _suppressOrgHandler = true;
+                    try { _orgCombo.SelectedIndex = _org; }
+                    finally { _suppressOrgHandler = false; }
                     return;
                 }
                 _org = _orgCombo.SelectedIndex;
@@ -357,11 +522,13 @@ namespace BanshkhaliJamaatStudio
                 ForeColor = Color.FromArgb(190, 220, 200), TextAlign = ContentAlignment.MiddleCenter
             };
             _nav.Controls.Add(version);
-            _nav.Controls.Add(NavButton("settings", "⚙  Settings", (s, e) => ShowSettings()));
-            _nav.Controls.Add(NavButton("notice", "📄  A4 বিজ্ঞপ্তি", (s, e) => BuildMaker(Catalog.ById("notice-meeting"))));
-            _nav.Controls.Add(NavButton("video", "🎬  ভিডিও", (s, e) => BuildMaker(Catalog.ById("video-square"))));
-            _nav.Controls.Add(NavButton("card", "🖼  ফটোকার্ড", (s, e) => BuildMaker(Catalog.ById("programme"))));
-            _nav.Controls.Add(NavButton("home", "🏠  হোম", (s, e) => ShowHome()));
+            // plain text labels: emoji render as boxes on PCs without
+            // a colour-emoji font (v0.9.0 m-05)
+            _nav.Controls.Add(NavButton("settings", "Settings", (s, e) => ShowSettings()));
+            _nav.Controls.Add(NavButton("notice", "A4 বিজ্ঞপ্তি", (s, e) => BuildMaker(Catalog.ById("notice-meeting"))));
+            _nav.Controls.Add(NavButton("video", "ভিডিও", (s, e) => BuildMaker(Catalog.ById("video-square"))));
+            _nav.Controls.Add(NavButton("card", "ফটোকার্ড", (s, e) => BuildMaker(Catalog.ById("programme"))));
+            _nav.Controls.Add(NavButton("home", "হোম", (s, e) => ShowHome()));
             _nav.Controls.Add(_orgCombo);
             _nav.Controls.Add(_orgLabel);
             _nav.Controls.Add(title);
@@ -382,10 +549,16 @@ namespace BanshkhaliJamaatStudio
             _headerProgress = null;
             _content.AutoScroll = true;
             _onSettings = false;
-            _settingsBoxes = null; _settingsSizeCombo = null;
+            _settingsBoxes = null;
+            _titleBox = null; _nameBox = null;
+            _titleList = null; _titlePhotoLabel = null;
             _type = null;
             _boxes.Clear(); _titleCombos.Clear(); _datePickers.Clear();
-            _content.Controls.Clear();
+            // dispose, don't just detach (M-16/M-18): snapshot first
+            // because disposing a control removes it from the parent
+            var old = new List<Control>();
+            foreach (Control c in _content.Controls) old.Add(c);
+            foreach (var c in old) DisposeControlRecursive(c);
         }
         Label Heading(string text, int y)
         {

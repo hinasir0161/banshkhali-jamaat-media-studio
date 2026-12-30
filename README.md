@@ -6,6 +6,28 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.9.0 (Blueprint Phase 4 — remaining Major/Minor glitches from
+the code-review audit fixed; designs/timing unchanged): preview overlay
+above WMP while playing + fill/fit/rotation/mute/volume/trim reflected,
+frame-fallback single-flight with separate frame image, clip-list refresh
+no longer reloads preview, deleted-clip audio stops, fresh designs start
+clean, date can be cleared and legacy free-text dates preserved, deleted
+default পদবি stay deleted (tombstones) with rename-in-place, Settings
+edits survive rebuilds, narrow-window/DPI layout guards, debounced
+background preview render with error/truncation badge, EXIF photo
+orientation + zoom-out + drag follows mouse, recursive control disposal
++ cache caps, auto-fit never draws past the footer and warns on
+truncation (grapheme-safe ellipsize), blank fields stay blank, kicker
+fields on all video designs, press notice uses selected org, chip/footer
+geometry logo-safe, export validation (unknown duration/impossible trim/
+speaker after end), per-segment audio apad/atrim + volume after loudnorm,
+-noautorotate with displaymatrix probe, probe/frame timeouts with kill and
+manual-rotation protection, quick Ctrl+S re-save, Bengali-digit numeric
+boxes, WMP seek/end handling, ticker starts on-screen inside its viewport
+with length-scaled speed, update https-only + zip-slip-safe extraction +
+download timeout + once-a-day startup check + backup cleanup, notice PDF
+150dpi with title metadata + preview zoom, placeholder-text export warning,
+recent prune/remove, version single-sourced from assembly.
 Version 0.8.0 (Blueprint Phase 3 — UI/UX overhaul, designs/timing
 unchanged): home template gallery (category tabs সব/সংবাদ/কর্মসূচি/
 কার্ড/থাম্বনেইল/ভিডিও/বিজ্ঞপ্তি, search, recent projects on top, org

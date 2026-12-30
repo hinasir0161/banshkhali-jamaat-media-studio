@@ -121,7 +121,7 @@ class Harness
 
         // update manifest + version compare
         var m = UpdateCore.ParseManifest(
-            "{\"version\":\"0.3.0\",\"zipUrl\":\"https://example.com/x.zip\",\"sha256\":\"abc\",\"notes\":\"নতুন\"}");
+            "{\"version\":\"0.3.0\",\"zipUrl\":\"https://example.com/x.zip\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"notes\":\"নতুন\"}");
         Check("manifest parse", m.version == "0.3.0" && m.notes == "নতুন");
         Check("version compare newer", UpdateCore.CompareVersions("0.3.0", "0.2.0") > 0);
         Check("version compare same", UpdateCore.CompareVersions("0.1.0", "0.1.0") == 0);
@@ -157,8 +157,11 @@ class Harness
             && ids.Contains("thumbnail-portrait") && ids.Contains("thumbnail-reels"));
         Check("old quote-square maps to quote", Catalog.MapOldId("quote-square")=="quote"
             && Catalog.ById("quote-square").Id=="quote");
-        Check("legacy landscape detected", Catalog.IsLegacyLandscape("programme")
-            && Catalog.IsLegacyLandscape("invitation") && !Catalog.IsLegacyLandscape("news"));
+        Check("legacy landscape only truly-old ids (M-30)",
+            Catalog.IsLegacyLandscape("quote-square")
+            && !Catalog.IsLegacyLandscape("programme")
+            && !Catalog.IsLegacyLandscape("invitation")
+            && !Catalog.IsLegacyLandscape("news"));
         Check("unknown id safe fallback", Catalog.ById("no-such").Id=="programme");
         bool newsFields=false;
         foreach (var fd in Catalog.ById("news").Fields)
@@ -288,13 +291,14 @@ class Harness
         plan2.Layers.Add(new LayerFile("ticker", "ticker.png", 300, 1016, 2400, 64));
         plan2.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
         string nargs = FfmpegVideo.BuildExport(plan2);
-        Check("ticker default OFF (not rendered)", !nargs.Contains("-mod(t*150"));
+        Check("ticker default OFF (not rendered)", !nargs.Contains("crop=w=1620"));
         Check("headline panel window 0.5-6 + exit",
             nargs.Contains("between(t\\,0.5\\,6)")
             && nargs.Contains("fade=t=out:st=5.5:d=0.5:alpha=1"));
         plan2.Opt.TickerOn = true;
-        Check("ticker scroll when enabled",
-            FfmpegVideo.BuildExport(plan2).Contains("-mod(t*150"));
+        Check("ticker scroll when enabled, starts on-screen in viewport (M-03)",
+            FfmpegVideo.BuildExport(plan2).Contains("crop=w=1620")
+            && FfmpegVideo.BuildExport(plan2).Contains("overlay=x=300"));
         plan2.Opt.TickerOn = false;
         plan2.Opt.Animation = false;
         string noAnim = FfmpegVideo.BuildExport(plan2);
@@ -426,7 +430,7 @@ class Harness
             badProj.Fields != null && badProj.PhotoPath == ""
             && badProj.Org == 0 && badProj.Clips.Count == 1
             && badProj.Clips[0].Path == ""
-            && badProj.VideoOptions.Quality == 1);
+            && badProj.VideoOptions.Quality == 0);
         // recent with null items/entries
         string rPath = Path.Combine(sdir, "recent.json");
         File.WriteAllText(rPath, "{\"Items\":[null,{\"Path\":\"x.bjstudio\"}]}");
@@ -865,7 +869,173 @@ class Harness
             SingleInstance.MayRun(true) && !SingleInstance.MayRun(false));
         Check("single instance mutex name stable",
             SingleInstance.MutexName.Contains("BanshkhaliJamaatMediaStudio"));
-        Check("version 0.8.0", AppInfo.Version == "0.8.0");
+        Check("version 0.9.0", AppInfo.Version == "0.9.0");
+
+
+        // ================= v0.9.0 glitch phase (Phase 4) =================
+        // M-31/m-07 numeric parsing: Bengali digits, comma, invariant
+        double nv;
+        Check("numtext bengali digits", NumText.TryParse("১২.৫", out nv) && nv == 12.5);
+        Check("numtext comma decimal", NumText.TryParse("1,5", out nv) && nv == 1.5);
+        Check("numtext invalid rejected", !NumText.TryParse("abc", out nv)
+            && !NumText.TryParse("", out nv));
+        Check("numtext format invariant", NumText.Format(2.5) == "2.5");
+        // m-03/M-20 grapheme count + ellipsize never splits conjunct
+        Check("grapheme count combining mark",
+            TextUtil.GraphemeCount("কা") == 1
+            && TextUtil.GraphemeCount("কাকাকাকা") == 4
+            && TextUtil.GraphemeCount("বাংলা") < "বাংলা".Length);
+        string gell = TextFit.Ellipsize("কাকাকাকাকা", t => TextUtil.GraphemeCount(t) * 10, 25);
+        Check("ellipsize grapheme-safe", gell == "কা…");
+        Check("placeholder detection", TextUtil.IsPlaceholder("নাম এখানে বসবে")
+            && !TextUtil.IsPlaceholder("আসল নাম"));
+        string cn, ct;
+        Check("committee split em-dash",
+            TextUtil.SplitCommitteeRow("আবদুর রহমান — আমীর", out cn, out ct)
+            && cn == "আবদুর রহমান" && ct == "আমীর");
+        Check("committee split last hyphen, name hyphen kept",
+            TextUtil.SplitCommitteeRow("মো. আবদুল-করিম - সেক্রেটারি", out cn, out ct)
+            && cn == "মো. আবদুল-করিম" && ct == "সেক্রেটারি");
+        // M-12 deleted default stays deleted, order preserved, rename in place
+        string tombPath = Path.Combine(dir, "tomb.json");
+        var tomb = TitleStore.LoadOrSeed(tombPath);
+        var tombEd = new TitleListEditor(tomb, 0);
+        int delIdx = tomb.Org0.FindIndex(e => e.Title == "শ্রম সম্পাদক");
+        tombEd.DeleteAt(delIdx);
+        JsonStore.Save(tombPath, tomb);
+        var tomb2 = TitleStore.LoadOrSeed(tombPath);
+        Check("deleted default title stays deleted (M-12)",
+            tomb2.Org0.FindIndex(e => e.Title == "শ্রম সম্পাদক") < 0
+            && tomb2.Org0.Count == 23);
+        var tombEd2 = new TitleListEditor(tomb2, 0);
+        tombEd2.Save(0, "আমীরে জামায়াত", "নতুন নাম", "p.jpg");
+        Check("rename in place keeps position+data (M-12)",
+            tomb2.Org0[0].Title == "আমীরে জামায়াত"
+            && tomb2.Org0[0].Name == "নতুন নাম" && tomb2.Org0.Count == 23);
+        tombEd2.Save(0, "আমীরে জামায়াত", "নতুন নাম", "p.jpg", forceAdd: true);
+        Check("force-add existing title updates, no duplicate",
+            tomb2.Org0.Count == 23);
+        tombEd2.Save(-1, "একদম নতুন পদবি", "", "", forceAdd: true);
+        Check("force-add inserts before সদস্য",
+            tomb2.Org0[tomb2.Org0.Count - 2].Title == "একদম নতুন পদবি"
+            && tomb2.Org0[tomb2.Org0.Count - 1].Title == "সদস্য");
+        // M-30 known/unknown ids
+        Check("catalog known id", Catalog.IsKnownId("news")
+            && Catalog.IsKnownId("video-live") && !Catalog.IsKnownId("nope-xyz"));
+        // M-21 kicker fields on formerly-hardcoded video designs
+        bool kickersOk = true;
+        foreach (string vid in new[] { "video-square", "video-vertical",
+                "video-wide-news", "video-speech", "video-press",
+                "video-portrait" }) {
+            bool has = false;
+            foreach (var fd in Catalog.ById(vid).Fields)
+                if (fd.Key == "kicker") has = true;
+            if (!has) kickersOk = false;
+        }
+        Check("kicker field on all video designs (M-21)", kickersOk);
+        // M-24 export validation
+        var badPlan = new VideoExportPlan { DesignId = "video-wide" };
+        badPlan.Clips.Add(new ClipItem { Path = "a.mp4", Duration = 0 });
+        badPlan.Clips.Add(new ClipItem { Path = "b.mp4", Duration = 10, TrimStart = 12 });
+        badPlan.Clips.Add(new ClipItem { Path = "c.mp4", Duration = 10,
+            TrimStart = 5, TrimEnd = 5 });
+        Check("export validation blocks bad clips (M-24)",
+            badPlan.Validate().Count == 3);
+        var goodPlan = new VideoExportPlan { DesignId = "video-wide", OutputPath = "g.mp4" };
+        goodPlan.Clips.Add(new ClipItem { Path = "a.mp4", Duration = 20, HasAudio = true });
+        goodPlan.Speakers.Add(new SpeakerEntry { Name = "বক্তা", Start = 25, Duration = 6 });
+        Check("export validation speaker after end (M-31)",
+            goodPlan.Validate().Count == 1);
+        goodPlan.Speakers[0].Start = 2;
+        Check("export validation clean plan passes",
+            goodPlan.Validate().Count == 0);
+        Check("speaker validate beyond duration warns",
+            SpeakerTiming.Validate(goodPlan.Speakers, 1) != null);
+        // M-25 audio pad/trim + volume after loudnorm; M-26 noautorotate
+        goodPlan.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
+        goodPlan.Opt.Volume = 0.5;
+        string gargs = FfmpegVideo.BuildExport(goodPlan);
+        Check("audio apad/atrim per segment (M-25)",
+            gargs.Contains("apad,atrim=0:20"));
+        Check("volume after loudnorm (M-25)",
+            gargs.IndexOf("loudnorm") >= 0
+            && gargs.IndexOf("volume=0.5") > gargs.IndexOf("loudnorm"));
+        Check("noautorotate on clip inputs (M-26)",
+            gargs.Contains("-noautorotate"));
+        Check("quality default fast (m-23)", new VideoOptionsData().Quality == 0);
+        // M-26 displaymatrix probe
+        var dmProbe = FfmpegVideo.ParseProbe(
+            "Duration: 00:00:10.00\nStream #0:0: Video: h264, 1080x1920\n"
+            + "Side data:\n displaymatrix: rotation of -90.00 degrees");
+        Check("displaymatrix rotation parsed (M-26)",
+            dmProbe.Rotation == 90 && dmProbe.NormalizedRotation == 90);
+        var dm180 = FfmpegVideo.ParseProbe(
+            "Duration: 00:00:10.00\nVideo: h264, 1920x1080\nrotate : 180");
+        Check("rotate 180 normalized", dm180.NormalizedRotation == 180);
+        // m-14/m-15 clock + progress smoothing
+        Check("format clock hours", FfmpegVideo.FormatClock(3725).Contains("১:০২:০৫"));
+        var pst = new FfmpegVideo.ProgressState();
+        FfmpegVideo.ParseProgressLine("out_time_ms=30000000", pst);
+        FfmpegVideo.ParseProgressLine("speed=1.0x", pst);
+        Check("percent capped before done (m-15)", pst.Percent(30) == 99.5);
+        Check("eta finishing not unknown (m-15)", pst.EtaSec(30) == 1);
+        // M-29/m-17/m-19 update hardening
+        Check("compare versions suffix (m-17)",
+            UpdateCore.CompareVersions("0.9.1-beta", "0.9.0") > 0
+            && UpdateCore.CompareVersions("0.9.0", "0.9.0-beta") == 0);
+        bool httpRejected = false;
+        try {
+            UpdateCore.ParseManifest("{\"version\":\"9.9.9\","
+                + "\"zipUrl\":\"http://example.com/x.zip\",\"sha256\":\""
+                + new string('a', 64) + "\"}");
+        } catch (InvalidDataException) { httpRejected = true; }
+        Check("manifest http zip rejected (M-29)", httpRejected);
+        Check("cache-bust skips signed url (M-29)",
+            UpdateCore.CacheBustUrl("https://x/y.zip?sig=abc")
+                == "https://x/y.zip?sig=abc");
+        string zipSlip = Path.Combine(dir, "slip.zip");
+        using (var fs = File.Create(zipSlip))
+        using (var zip = new System.IO.Compression.ZipArchive(fs,
+                System.IO.Compression.ZipArchiveMode.Create)) {
+            var entry = zip.CreateEntry("../evil.txt");
+            using (var w = new StreamWriter(entry.Open())) w.Write("x");
+        }
+        bool slipRejected = false;
+        try {
+            UpdateCore.ExtractUpdate(zipSlip, Path.Combine(dir, "slip-out"));
+        } catch (InvalidDataException) { slipRejected = true; }
+        Check("zip-slip entry rejected (m-19)", slipRejected
+            && !File.Exists(Path.Combine(dir, "evil.txt")));
+        // m-08 recent prune/remove
+        string recPath = Path.Combine(dir, "rec-prune.json");
+        string realProj = Path.Combine(dir, "real.bjstudio");
+        File.WriteAllText(realProj, "{}");
+        RecentStore.Add(recPath, Path.Combine(dir, "gone.bjstudio"), "gone");
+        RecentStore.Add(recPath, realProj, "real");
+        Check("recent prune missing (m-08)",
+            RecentStore.PruneMissing(recPath) == 1
+            && RecentStore.List(recPath).Count == 1);
+        Check("recent remove (m-08)", RecentStore.Remove(recPath, realProj)
+            && RecentStore.List(recPath).Count == 0);
+        // m-18 backup cleanup keeps newest
+        string bakDir = Path.Combine(dir, "appdir");
+        Directory.CreateDirectory(Path.Combine(bakDir, "backup-v0.7.0"));
+        Directory.CreateDirectory(Path.Combine(bakDir, "backup-v0.8.0"));
+        Directory.SetLastWriteTime(Path.Combine(bakDir, "backup-v0.7.0"),
+            DateTime.Now.AddDays(-2));
+        File.WriteAllText(Path.Combine(bakDir,
+            AppInfo.ExeName + ".old"), "old");
+        UpdateCore.CleanupOldBackups(bakDir);
+        Check("backup cleanup keeps newest, drops .old (m-18)",
+            Directory.Exists(Path.Combine(bakDir, "backup-v0.8.0"))
+            && !Directory.Exists(Path.Combine(bakDir, "backup-v0.7.0"))
+            && !File.Exists(Path.Combine(bakDir, AppInfo.ExeName + ".old")));
+        // M-18 thumb cache cap
+        var capCache = new ThumbCache();
+        for (int i = 0; i < 80; i++)
+            capCache.Put(ThumbCache.Key(0, "t" + i, "s"), "v" + i);
+        Check("thumb cache capped (M-18)",
+            capCache.Count == ThumbCache.MaxItems);
 
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {

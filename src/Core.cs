@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -16,7 +17,24 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.8.0";
+        /* Single source of truth (m-24): the csproj <Version> becomes
+           the assembly version; AppInfo reads it back, so the two can
+           never drift. */
+        public static readonly string Version = ReadVersion();
+        static string ReadVersion()
+        {
+            try {
+                var v = Assembly.GetExecutingAssembly().GetName().Version;
+                if (v != null) {
+                    string s = v.ToString();
+                    if (v.Revision == 0 && s.EndsWith(".0"))
+                        s = s.Substring(0, s.Length - 2);
+                    if (s.Length > 0 && s != "0.0.0" && s != "1.0.0")
+                        return s;
+                }
+            } catch { }
+            return "0.9.0";
+        }
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -289,6 +307,18 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public List<TitleEntry> Org0 = new List<TitleEntry>();
         [DataMember] public List<TitleEntry> Org1 = new List<TitleEntry>();
         [DataMember] public List<TitleEntry> Org2 = new List<TitleEntry>();
+        /* v0.9.0 (M-12): once seeded, deleted default titles stay
+           deleted (tombstones) and the user's order is preserved —
+           defaults are never resurrected/reordered on startup. */
+        [DataMember] public int SeededVersion = 0;
+        [DataMember] public List<string> Deleted0 = new List<string>();
+        [DataMember] public List<string> Deleted1 = new List<string>();
+        [DataMember] public List<string> Deleted2 = new List<string>();
+        public List<string> DeletedForOrg(int org)
+        {
+            Normalize();
+            return org == 0 ? Deleted0 : org == 1 ? Deleted1 : Deleted2;
+        }
         public List<TitleEntry> ForOrg(int org)
         {
             Normalize();
@@ -301,6 +331,12 @@ namespace BanshkhaliJamaatStudio
             if (Org0 == null) Org0 = new List<TitleEntry>();
             if (Org1 == null) Org1 = new List<TitleEntry>();
             if (Org2 == null) Org2 = new List<TitleEntry>();
+            if (Deleted0 == null) Deleted0 = new List<string>();
+            if (Deleted1 == null) Deleted1 = new List<string>();
+            if (Deleted2 == null) Deleted2 = new List<string>();
+            Deleted0.RemoveAll(t => string.IsNullOrEmpty(t));
+            Deleted1.RemoveAll(t => string.IsNullOrEmpty(t));
+            Deleted2.RemoveAll(t => string.IsNullOrEmpty(t));
             foreach (var list in new[] { Org0, Org1, Org2 }) {
                 list.RemoveAll(e => e == null);
                 foreach (var e in list) {
@@ -397,31 +433,57 @@ namespace BanshkhaliJamaatStudio
         public TitleListEditor(TitleStoreData store, int org)
         { _store = store; Org = Math.Max(0, Math.Min(2, org)); }
         public List<TitleEntry> Entries { get { return _store.ForOrg(Org); } }
-        /* Update the selected entry when its title matches the typed
-           title, otherwise append a new entry. Returns true if added. */
+        /* Update the selected entry IN PLACE (rename keeps its place,
+           name and photo — M-12); forceAdd appends a new entry just
+           before the final সদস্য. Renaming onto an existing title
+           merges into the selected entry and removes the duplicate.
+           Returns true if a new entry was added. */
         public bool Save(int selectedIndex, string title, string name,
-            string photoPath)
+            string photoPath, bool forceAdd = false)
         {
             title = (title ?? "").Trim();
             var list = Entries;
             TitleEntry entry;
             bool added;
-            if (selectedIndex >= 0 && selectedIndex < list.Count
-                && list[selectedIndex].Title == title) {
+            if (!forceAdd && selectedIndex >= 0 && selectedIndex < list.Count) {
                 entry = list[selectedIndex]; added = false;
+                // renamed onto another existing title: drop that duplicate
+                for (int i = list.Count - 1; i >= 0; i--)
+                    if (i != selectedIndex && list[i].Title == title) {
+                        if (string.IsNullOrEmpty(name)) name = list[i].Name;
+                        if (string.IsNullOrEmpty(photoPath))
+                            photoPath = list[i].PhotoPath;
+                        list.RemoveAt(i);
+                    }
             } else {
-                entry = new TitleEntry(); list.Add(entry); added = true;
+                // adding a title that already exists updates it instead
+                entry = TitleApply.FindExact(list, title);
+                if (entry != null) added = false;
+                else {
+                    entry = new TitleEntry();
+                    int at = list.Count;
+                    if (at > 0 && list[at - 1].Title == "সদস্য") at--;
+                    list.Insert(at, entry); added = true;
+                }
             }
             entry.Title = title;
             entry.Name = (name ?? "").Trim();
             entry.PhotoPath = photoPath ?? "";
+            // a (re-)added default title is no longer deleted
+            _store.DeletedForOrg(Org).RemoveAll(t => t == title);
             return added;
         }
         public bool DeleteAt(int index)
         {
             var list = Entries;
             if (index < 0 || index >= list.Count) return false;
+            string title = list[index].Title;
             list.RemoveAt(index);
+            // tombstone: a deleted default never resurrects (M-12)
+            if (Orgs.DefaultTitles(Org).Contains(title)) {
+                var deleted = _store.DeletedForOrg(Org);
+                if (!deleted.Contains(title)) deleted.Add(title);
+            }
             return true;
         }
     }
@@ -451,30 +513,56 @@ namespace BanshkhaliJamaatStudio
 
     public static class TitleStore
     {
-        /* Load titles, seeding a fresh store or merging an existing one
-           (e.g. from v0.1.0) with the current default lists: missing seeded
-           titles are added in default order, names/photos/titles the user
-           already entered are preserved, duplicates are removed, user-added
-           titles keep their place before the final সদস্য, and সদস্য always
-           ends last. */
+        public const int CurrentSeedVersion = 1;
+        /* First load (or old v0.1.x file): merge with the current
+           default lists — missing seeded titles added in default
+           order, user names/photos/titles preserved, duplicates
+           removed, user titles before the final সদস্য. After that
+           (SeededVersion >= 1) the stored list is authoritative:
+           deleted defaults stay deleted and user order is kept
+           (M-12); only duplicates are dropped and সদস্য, if present,
+           is moved last. */
         public static TitleStoreData LoadOrSeed(string path)
         {
             var data = JsonStore.Load<TitleStoreData>(path);
-            if (data == null) data = new TitleStoreData();
+            bool fresh = data == null;
+            if (fresh) data = new TitleStoreData();
             data.Normalize();
-            bool changed = false;
-            for (int org = 0; org < 3; org++) {
-                var merged = MergeOrg(data.ForOrg(org), Orgs.DefaultTitles(org));
-                if (!SameList(data.ForOrg(org), merged)) changed = true;
-                if (org == 0) data.Org0 = merged;
-                else if (org == 1) data.Org1 = merged;
-                else data.Org2 = merged;
+            bool changed = fresh;
+            if (data.SeededVersion < CurrentSeedVersion) {
+                for (int org = 0; org < 3; org++) {
+                    var merged = MergeOrg(data.ForOrg(org),
+                        Orgs.DefaultTitles(org), data.DeletedForOrg(org));
+                    if (!SameList(data.ForOrg(org), merged)) changed = true;
+                    if (org == 0) data.Org0 = merged;
+                    else if (org == 1) data.Org1 = merged;
+                    else data.Org2 = merged;
+                }
+                data.SeededVersion = CurrentSeedVersion;
+                changed = true;
+            } else {
+                for (int org = 0; org < 3; org++) {
+                    var list = data.ForOrg(org);
+                    var seen = new HashSet<string>();
+                    int before = list.Count;
+                    list.RemoveAll(e => e == null
+                        || string.IsNullOrEmpty(e.Title)
+                        || !seen.Add(e.Title));
+                    if (list.Count != before) changed = true;
+                    int mi = list.FindIndex(e => e.Title == "সদস্য");
+                    if (mi >= 0 && mi != list.Count - 1) {
+                        var member = list[mi];
+                        list.RemoveAt(mi); list.Add(member);
+                        changed = true;
+                    }
+                }
             }
             if (changed) JsonStore.Save(path, data);
             return data;
         }
 
-        static List<TitleEntry> MergeOrg(List<TitleEntry> existing, List<string> defaults)
+        static List<TitleEntry> MergeOrg(List<TitleEntry> existing,
+            List<string> defaults, List<string> deleted)
         {
             var byTitle = new Dictionary<string, TitleEntry>();
             var extras = new List<TitleEntry>();
@@ -482,7 +570,6 @@ namespace BanshkhaliJamaatStudio
                 if (e == null || string.IsNullOrEmpty(e.Title)) continue;
                 TitleEntry kept;
                 if (byTitle.TryGetValue(e.Title, out kept)) {
-                    // duplicate: keep any user data the first copy lacks
                     if (string.IsNullOrEmpty(kept.Name)) kept.Name = e.Name ?? "";
                     if (string.IsNullOrEmpty(kept.PhotoPath)) kept.PhotoPath = e.PhotoPath ?? "";
                     continue;
@@ -493,14 +580,18 @@ namespace BanshkhaliJamaatStudio
             }
             var result = new List<TitleEntry>();
             foreach (string t in defaults) {
-                if (t == "সদস্য") continue; // appended after user extras
+                if (t == "সদস্য") continue;
+                if (deleted != null && deleted.Contains(t)
+                    && !byTitle.ContainsKey(t)) continue;
                 TitleEntry e;
                 result.Add(byTitle.TryGetValue(t, out e) ? e : new TitleEntry { Title = t });
             }
             result.AddRange(extras);
             TitleEntry member;
-            result.Add(byTitle.TryGetValue("সদস্য", out member)
-                ? member : new TitleEntry { Title = "সদস্য" });
+            if (byTitle.TryGetValue("সদস্য", out member))
+                result.Add(member);
+            else if (deleted == null || !deleted.Contains("সদস্য"))
+                result.Add(new TitleEntry { Title = "সদস্য" });
             return result;
         }
 
@@ -578,15 +669,97 @@ namespace BanshkhaliJamaatStudio
                 if (lineCountAtSize(size) <= maxLines) return size;
             return minSize;
         }
-        /* Trim text with … until measure(text) <= maxWidth. */
+        /* Trim text with … until measure(text) <= maxWidth. Cuts on
+           grapheme (text-element) boundaries so Bengali conjuncts,
+           combining marks and surrogate pairs are never split (M-20). */
         public static string Ellipsize(string text, Func<string, float> measure, float maxWidth)
         {
             if (text == null) return "";
+            if (maxWidth <= 0) return "…";
             if (measure(text) <= maxWidth) return text;
-            string t = text.TrimEnd();
-            while (t.Length > 1 && measure(t + "…") > maxWidth)
-                t = t.Substring(0, t.Length - 1).TrimEnd();
-            return t + "…";
+            var elements = TextUtil.Elements(text.TrimEnd());
+            while (elements.Count > 1
+                && measure(string.Join("", elements.ToArray()).TrimEnd() + "…") > maxWidth)
+                elements.RemoveAt(elements.Count - 1);
+            return string.Join("", elements.ToArray()).TrimEnd() + "…";
+        }
+    }
+
+    /* Grapheme-aware text helpers (m-03 counter, M-20 ellipsize,
+       m-10 placeholder warning, m-11 committee rows). */
+    public static class TextUtil
+    {
+        public static List<string> Elements(string text)
+        {
+            var list = new List<string>();
+            if (string.IsNullOrEmpty(text)) return list;
+            var en = System.Globalization.StringInfo
+                .GetTextElementEnumerator(text);
+            while (en.MoveNext()) list.Add(en.GetTextElement());
+            return list;
+        }
+        public static int GraphemeCount(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            return new System.Globalization.StringInfo(text)
+                .LengthInTextElements;
+        }
+        /* Sample/demo wording that must never be published by accident. */
+        public static bool IsPlaceholder(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return text.Contains("এখানে বসবে")
+                || text.Contains("(নমুনা")
+                || text.Contains("নমুনা লেখা");
+        }
+        /* Committee row "নাম — পদবি": split on the em-dash separator,
+           else the LAST " - ", never a hyphen inside a name (m-11). */
+        public static bool SplitCommitteeRow(string row,
+            out string name, out string title)
+        {
+            name = (row ?? "").Trim(); title = "";
+            if (name.Length == 0) return false;
+            int i = name.IndexOf(" — ");
+            if (i < 0) i = name.LastIndexOf(" - ");
+            if (i < 0) return false;
+            title = name.Substring(i + 3).Trim();
+            name = name.Substring(0, i).Trim();
+            return name.Length > 0;
+        }
+    }
+
+    /* Seconds boxes: Bengali digits, comma decimal and invariant
+       parsing/formatting everywhere (M-31, m-07) — the typed value
+       is the value export uses, on any Windows locale. */
+    public static class NumText
+    {
+        public static string NormalizeDigits(string s)
+        {
+            if (s == null) return "";
+            var sb = new StringBuilder();
+            foreach (char c in s.Trim()) {
+                if (c >= '\u09E6' && c <= '\u09EF')
+                    sb.Append((char)('0' + (c - '\u09E6')));
+                else if (c == ',') sb.Append('.');
+                else sb.Append(c);
+            }
+            return sb.ToString();
+        }
+        public static bool TryParse(string s, out double value)
+        {
+            value = 0;
+            string n = NormalizeDigits(s);
+            if (n.Length == 0) return false;
+            return double.TryParse(n,
+                System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out value)
+                && !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+        public static string Format(double value)
+        {
+            return value.ToString("0.###",
+                System.Globalization.CultureInfo.InvariantCulture);
         }
     }
     public class TypeDef
@@ -725,7 +898,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("title", "পদবি", title: true)),
             new TypeDef("congratulations", "অভিনন্দন কার্ড", "card", "কার্ড",
                 new FieldDef("headline", "শিরোনাম", "অভিনন্দন"),
-                new FieldDef("sub", "শুভেচ্ছা লাইন", "নতুন দায়িত্ব পাওয়ায় আন্তরিক শুভেচ্ছা"),
+                new FieldDef("sub", "শুভেচ্ছা লাইন (ঐচ্ছিক)"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true)) { HasPhoto = false },
             new TypeDef("greetings", "শুভেচ্ছা কার্ড", "card", "কার্ড",
@@ -768,6 +941,7 @@ namespace BanshkhaliJamaatStudio
                 { HasPhoto = false },
             // ভিডিও (11 designs, v0.7.0 — live frame removed, no live feature)
             new TypeDef("video-square", "ভিডিও বর্গ প্যানেল (১:১)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "বক্তব্য"),
                 new FieldDef("quote1", "উক্তি (প্রথম লাইন)", "“বক্তব্যের মূল উক্তি এখানে বসবে,"),
                 new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
@@ -775,6 +949,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
                 new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-vertical", "ভিডিও রিলস (৯:১৬)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "বক্তব্য"),
                 new FieldDef("headline", "শিরোনাম", "ভিডিওর শিরোনাম এখানে বসবে"),
                 new FieldDef("headline2", "শিরোনাম লাইন ২", "দ্বিতীয় লাইন এখানে বসবে"),
                 new FieldDef("quote1", "উক্তি", "“বক্তব্যের মূল উক্তি এখানে বসবে”"),
@@ -788,6 +963,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
                 new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-wide-news", "ওয়াইডস্ক্রিন সংবাদ (১৬:৯)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "সংবাদ"),
                 new FieldDef("headline", "হেডলাইন লাইন ১", "বাঁশখালীতে সড়ক নির্মাণকাজ পরিদর্শন"),
                 new FieldDef("sub", "হেডলাইন লাইন ২", "করলেন সংসদ সদস্য — বিস্তারিত ভিডিওতে"),
                 new FieldDef("ticker", "চলমান লেখা (টিকার)",
@@ -812,6 +988,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
                 new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-speech", "বক্তব্য/উক্তি বর্গ (১:১)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "বক্তব্য"),
                 new FieldDef("quote1", "উক্তি লাইন ১", "বড় উক্তি এখানে বসবে,"),
                 new FieldDef("quote2", "উক্তি লাইন ২", "তিন লাইন পর্যন্ত"),
                 new FieldDef("quote3", "উক্তি লাইন ৩", "সুন্দরভাবে সাজানো”"),
@@ -819,6 +996,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
             new TypeDef("video-press", "প্রেস ব্রিফিং (১৬:৯)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "প্রেস ব্রিফিং"),
                 new FieldDef("headline", "বক্তব্যের মূল কথা", "বক্তব্যের মূল কথা এখানে বসবে"),
                 new FieldDef("ticker", "চলমান লেখা (টিকার)",
                     "চলমান লেখা এখানে যাবে — সংগঠনের নাম ও পেজের নামসহ"),
@@ -836,6 +1014,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("outro", "আউট্রোর বড় লেখা", "ধন্যবাদ"),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
             new TypeDef("video-portrait", "পোর্ট্রেট ভিডিও (৪:৫)", "video", "ভিডিও",
+                new FieldDef("kicker", "ক্যাটাগরি লেবেল", "সংবাদ"),
                 new FieldDef("headline", "হেডলাইন লাইন ১", "হেডলাইন / বক্তব্যের"),
                 new FieldDef("headline2", "হেডলাইন লাইন ২", "মূল কথা এখানে বসবে"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
@@ -967,11 +1146,20 @@ namespace BanshkhaliJamaatStudio
             foreach (var t in Types) if (t.Id == id) return id;
             return "programme";
         }
+        /* Only ids that no longer exist as current designs count as
+           legacy — current square designs (programme/quote/…) must
+           not warn "old landscape" on every reopen (M-30). */
         public static bool IsLegacyLandscape(string id)
         {
-            return id == "programme" || id == "quote" || id == "quote-square"
-                || id == "condolence" || id == "congratulations"
-                || id == "greetings" || id == "invitation";
+            return id == "quote-square";
+        }
+        public static bool IsKnownId(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return false;
+            if (id == "video-live" || id == "quote-square" || id == "notice")
+                return true;
+            foreach (var t in Types) if (t.Id == id) return true;
+            return false;
         }
         public static TypeDef ById(string id)
         {
@@ -1018,6 +1206,7 @@ namespace BanshkhaliJamaatStudio
             VideoPath = VideoPath ?? "";
             SavedAt = SavedAt ?? "";
             if (!(PhotoZoom > 0)) PhotoZoom = 1.0;
+            PhotoZoom = Math.Max(0.5, Math.Min(3.0, PhotoZoom));
             if (Clips != null) {
                 Clips.RemoveAll(c => c == null);
                 foreach (var c in Clips) c.Normalize();
@@ -1084,6 +1273,28 @@ namespace BanshkhaliJamaatStudio
             while (data.Items.Count > 12) data.Items.RemoveAt(data.Items.Count - 1);
             JsonStore.Save(storePath, data);
         }
+        /* Drop entries whose project file is gone (m-08). */
+        public static int PruneMissing(string storePath)
+        {
+            var data = JsonStore.Load<RecentData>(storePath);
+            if (data == null) return 0;
+            data.Normalize();
+            int before = data.Items.Count;
+            data.Items.RemoveAll(r => !File.Exists(r.Path));
+            int removed = before - data.Items.Count;
+            if (removed > 0) JsonStore.Save(storePath, data);
+            return removed;
+        }
+        public static bool Remove(string storePath, string projectPath)
+        {
+            var data = JsonStore.Load<RecentData>(storePath);
+            if (data == null) return false;
+            data.Normalize();
+            int n = data.Items.RemoveAll(r => string.Equals(
+                r.Path, projectPath, StringComparison.OrdinalIgnoreCase));
+            if (n > 0) JsonStore.Save(storePath, data);
+            return n > 0;
+        }
         public static List<RecentEntry> List(string storePath)
         {
             var data = JsonStore.Load<RecentData>(storePath);
@@ -1110,11 +1321,26 @@ namespace BanshkhaliJamaatStudio
             var pa = (a ?? "0").Split('.'); var pb = (b ?? "0").Split('.');
             for (int i = 0; i < Math.Max(pa.Length, pb.Length); i++) {
                 int va = 0, vb = 0;
-                if (i < pa.Length) int.TryParse(pa[i], out va);
-                if (i < pb.Length) int.TryParse(pb[i], out vb);
+                // "1-beta" counts as 1, not 0 (m-17)
+                if (i < pa.Length) int.TryParse(LeadingDigits(pa[i]), out va);
+                if (i < pb.Length) int.TryParse(LeadingDigits(pb[i]), out vb);
                 if (va != vb) return va.CompareTo(vb);
             }
             return 0;
+        }
+        static string LeadingDigits(string part)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in (part ?? "").Trim()) {
+                if (c >= '0' && c <= '9') sb.Append(c); else break;
+            }
+            return sb.Length == 0 ? "0" : sb.ToString();
+        }
+        public static bool IsHttps(string url)
+        {
+            Uri uri;
+            return Uri.TryCreate((url ?? "").Trim(), UriKind.Absolute, out uri)
+                && uri.Scheme == Uri.UriSchemeHttps;
         }
         public static UpdateManifest ParseManifest(string json)
         {
@@ -1122,7 +1348,14 @@ namespace BanshkhaliJamaatStudio
             using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(json))) {
                 var m = (UpdateManifest)ser.ReadObject(ms);
                 if (m == null || string.IsNullOrEmpty(m.version) || string.IsNullOrEmpty(m.zipUrl))
-                    throw new InvalidDataException("Update তথ্য ঠিক নেই");
+                    throw new InvalidDataException("Update তথ্য ঠিক নেই।");
+                if (!IsHttps(m.zipUrl))
+                    throw new InvalidDataException(
+                        "Update ফাইলের লিংক নিরাপদ (https) নয় — আপডেট বন্ধ করা হলো।");
+                if (string.IsNullOrEmpty(m.sha256)
+                    || m.sha256.Trim().Length != 64)
+                    throw new InvalidDataException(
+                        "Update তথ্যে ফাইল যাচাইয়ের কোড (SHA-256) ঠিক নেই।");
                 m.sha256 = m.sha256 ?? ""; m.notes = m.notes ?? "";
                 return m;
             }
@@ -1133,6 +1366,11 @@ namespace BanshkhaliJamaatStudio
            no-cache headers force a fresh copy every check. */
         public static string CacheBustUrl(string url)
         {
+            // signed URLs break if a query is appended (M-29)
+            string low = (url ?? "").ToLowerInvariant();
+            if (low.Contains("x-amz-signature") || low.Contains("sig=")
+                || low.Contains("token=") || low.Contains("signature="))
+                return url;
             string sep = url.Contains("?") ? "&" : "?";
             return url + sep + "t=" +
                 DateTime.UtcNow.Ticks.ToString(
@@ -1145,10 +1383,23 @@ namespace BanshkhaliJamaatStudio
             wc.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store";
             wc.Headers[HttpRequestHeader.Pragma] = "no-cache";
         }
+        class TimedWebClient : WebClient
+        {
+            public int TimeoutMs = 30000;
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                var req = base.GetWebRequest(address);
+                if (req != null) req.Timeout = TimeoutMs;
+                return req;
+            }
+        }
         public static UpdateManifest FetchManifest(string url)
         {
+            if (!IsHttps(url))
+                throw new InvalidDataException(
+                    "Update সার্ভারের লিংক নিরাপদ (https) নয় — আপডেট বন্ধ করা হলো।");
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            using (var wc = new WebClient()) {
+            using (var wc = new TimedWebClient()) {
                 SetNoCacheHeaders(wc);
                 string json = wc.DownloadString(CacheBustUrl(url));
                 return ParseManifest(json);
@@ -1175,7 +1426,24 @@ namespace BanshkhaliJamaatStudio
         {
             if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true);
             Directory.CreateDirectory(stagingDir);
-            ZipFile.ExtractToDirectory(zipPath, stagingDir);
+            // entry-by-entry with zip-slip validation (m-19): no entry
+            // may escape the staging folder
+            string root = Path.GetFullPath(stagingDir)
+                .TrimEnd(Path.DirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            using (var zip = ZipFile.OpenRead(zipPath)) {
+                foreach (var entry in zip.Entries) {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    string dest = Path.GetFullPath(
+                        Path.Combine(stagingDir, entry.FullName));
+                    if (!dest.StartsWith(root,
+                            StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException(
+                            "Update ফাইলে অনিরাপদ পথ পাওয়া গেছে — আপডেট বন্ধ করা হলো।");
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    entry.ExtractToFile(dest, true);
+                }
+            }
             foreach (string f in Directory.GetFiles(stagingDir, AppInfo.ExeName, SearchOption.AllDirectories))
                 return Path.GetDirectoryName(f);
             throw new InvalidDataException("Update ফাইলে software পাওয়া যায়নি");
@@ -1307,6 +1575,27 @@ namespace BanshkhaliJamaatStudio
                 try { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
                 catch { }
             }
+        }
+
+        /* After a successful update + restart, old .old exe and all
+           but the newest backup-v* folder are clutter (m-18). The
+           newest backup is kept for manual rescue. Never throws. */
+        public static int CleanupOldBackups(string baseDir)
+        {
+            int removed = 0;
+            try {
+                string oldExe = Path.Combine(baseDir, AppInfo.ExeName + ".old");
+                if (File.Exists(oldExe)) { File.Delete(oldExe); removed++; }
+                var backups = new List<string>(
+                    Directory.GetDirectories(baseDir, "backup-v*"));
+                backups.Sort((a, b) => Directory.GetLastWriteTime(b)
+                    .CompareTo(Directory.GetLastWriteTime(a)));
+                for (int i = 1; i < backups.Count; i++) {
+                    try { Directory.Delete(backups[i], true); removed++; }
+                    catch { }
+                }
+            } catch { }
+            return removed;
         }
     }
 

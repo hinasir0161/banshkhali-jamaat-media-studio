@@ -10,16 +10,49 @@ namespace BanshkhaliJamaatStudio
 {
     public partial class MainForm
     {
+        // title-editor live controls + state (v0.9.0 M-12/M-13)
+        ListBox _titleList;
+        TextBox _titleBox, _nameBox;
+        Label _titlePhotoLabel;
+        string _pendingPhoto = "";
+        bool _photoPickedForCurrent;
+        int _titleEditorOrg = -1;
+        // stashed title-editor state across a Settings rebuild,
+        // kept per org so switching away and back restores it
+        readonly bool[] _titleStashValid = new bool[3];
+        readonly int[] _titleStashIndex = { -1, -1, -1 };
+        readonly string[] _titleStashTitle = { "", "", "" };
+        readonly string[] _titleStashName = { "", "", "" };
+        readonly string[] _titleStashPhoto = { "", "", "" };
+        readonly bool[] _titleStashPhotoPicked = new bool[3];
+
         /* Keep unsaved Settings edits across a rebuild (org switch,
            logo change) instead of silently discarding them. */
         void HarvestSettingsBoxes()
         {
             if (_settingsBoxes != null)
                 foreach (var kv in _settingsBoxes)
-                    _settings[kv.Key] = kv.Value.Text.Trim();
-            if (_settingsSizeCombo != null)
-                _settings["DefaultSize"] =
-                    _settingsSizeCombo.SelectedIndex.ToString();
+                    if (!kv.Value.IsDisposed)
+                        _settings[kv.Key] = kv.Value.Text.Trim();
+            StashTitleEditor();
+        }
+
+        /* Remember the half-edited পদবি entry so a rebuild (logo
+           change, org switch and back) restores it instead of
+           wiping the boxes (M-13). Tagged with the org the editor
+           was built for, never the newly selected org. */
+        void StashTitleEditor()
+        {
+            if (_titleBox == null || _titleBox.IsDisposed) return;
+            int org = _titleEditorOrg;
+            if (org < 0 || org > 2) return;
+            _titleStashValid[org] = true;
+            _titleStashIndex[org] = _titleList != null
+                && !_titleList.IsDisposed ? _titleList.SelectedIndex : -1;
+            _titleStashTitle[org] = _titleBox.Text;
+            _titleStashName[org] = _nameBox != null ? _nameBox.Text : "";
+            _titleStashPhoto[org] = _pendingPhoto;
+            _titleStashPhotoPicked[org] = _photoPickedForCurrent;
         }
 
         void ShowSettings()
@@ -27,7 +60,11 @@ namespace BanshkhaliJamaatStudio
             if (BlockedByExport()) return;
             // rebuilds from inside Settings (org/logo) keep edits and
             // never prompt; leaving the maker prompts on unsaved work
-            if (!_onSettings && !ConfirmLeave()) return;
+            bool rebuild = _onSettings;
+            if (!rebuild && !ConfirmLeave()) return;
+            if (rebuild) HarvestSettingsBoxes(); // M-13: stash first
+            else // fresh visit starts clean
+                for (int i = 0; i < 3; i++) _titleStashValid[i] = false;
             ClearContent();
             _onSettings = true;
             SetActiveNav("settings");
@@ -54,8 +91,11 @@ namespace BanshkhaliJamaatStudio
                 boxes["PageName" + org] = pageBox;
                 _content.Controls.Add(pageBox); y += 34;
                 _content.Controls.Add(new Label {
-                    Text = "Facebook Page-এর লিংক:",
-                    Location = new Point(24, y), Width = 300
+                    // m-06: the link is the footer fallback when no
+                    // page name is set — say so where it is typed
+                    Text = "Facebook Page-এর লিংক (নাম না থাকলে ফুটারে বসবে):",
+                    Location = new Point(24, y), Width = 302,
+                    Font = new Font("Segoe UI", 9.5f)
                 });
                 var linkBox = new TextBox {
                     Location = new Point(330, y), Width = 360,
@@ -84,10 +124,10 @@ namespace BanshkhaliJamaatStudio
                             File.Copy(dlg.FileName, dest, false);
                             string oldSetting = IniFile.Get(_settings,
                                 "Logo" + captured, "");
-                            Image old;
-                            if (_orgLogos.TryGetValue(captured, out old)) {
-                                _orgLogos.Remove(captured); old.Dispose();
-                            }
+                            // M-13: harvest unsaved edits BEFORE the
+                            // save, or the file keeps the old values
+                            HarvestSettingsBoxes();
+                            DropCachedOrgLogo(captured);
                             _settings["Logo" + captured] = Path.Combine(
                                 "data", "logos", Path.GetFileName(dest));
                             if (!SaveSettings()) return;
@@ -102,7 +142,6 @@ namespace BanshkhaliJamaatStudio
                                         File.Delete(oldPath);
                                 }
                             } catch { }
-                            HarvestSettingsBoxes();
                             MessageBox.Show("লোগো বদলানো হয়েছে।");
                             ShowSettings();
                         } catch (Exception ex) {
@@ -113,11 +152,10 @@ namespace BanshkhaliJamaatStudio
                     }
                 });
                 ActionButton("ডিফল্ট লোগো", 600, y - 6, 130, (s, e) => {
+                    HarvestSettingsBoxes(); // M-13: before the save
                     _settings["Logo" + captured] = "";
                     if (!SaveSettings()) return;
-                    Image old;
-                    if (_orgLogos.TryGetValue(captured, out old)) { _orgLogos.Remove(captured); old.Dispose(); }
-                    HarvestSettingsBoxes();
+                    DropCachedOrgLogo(captured);
                     ShowSettings();
                 });
                 y += 48;
@@ -136,18 +174,10 @@ namespace BanshkhaliJamaatStudio
                 using (var dlg = new FolderBrowserDialog())
                     if (dlg.ShowDialog() == DialogResult.OK) folderBox.Text = dlg.SelectedPath;
             });
-            y += 40;
-            _content.Controls.Add(new Label {
-                Text = "ডিফল্ট কার্ড সাইজ:", Location = new Point(24, y), Width = 300
-            });
-            var sizeCombo = new ComboBox {
-                Location = new Point(330, y), Width = 220, DropDownStyle = ComboBoxStyle.DropDownList
-            };
-            sizeCombo.Items.AddRange(new object[] { "Landscape 1280×787", "বর্গ 1080×1080" });
-            sizeCombo.SelectedIndex = IniFile.Get(_settings, "DefaultSize", "0") == "1" ? 1 : 0;
-            _settingsSizeCombo = sizeCombo;
-            _content.Controls.Add(sizeCombo);
             y += 48;
+            // m-06: the old "ডিফল্ট কার্ড সাইজ" combo did nothing
+            // (each design has its own size) — removed; any stored
+            // DefaultSize value in settings.ini is simply ignored.
 
             ActionButton("Settings সেভ করুন", 24, y, 200, (s, e) => {
                 HarvestSettingsBoxes();
@@ -181,17 +211,39 @@ namespace BanshkhaliJamaatStudio
             _content.Controls.Add(new Label { Text = "নাম:", Location = new Point(340, y + 18), AutoSize = true });
             _content.Controls.Add(nameBox);
             _content.Controls.Add(photoLabel);
-            string pendingPhoto = "";
+            _titleList = list; _titleBox = titleBox;
+            _nameBox = nameBox; _titlePhotoLabel = photoLabel;
+            _titleEditorOrg = titleEditor.Org;
+            _pendingPhoto = ""; _photoPickedForCurrent = false;
+            Action<TitleEntry> syncFromEntry = entry => {
+                titleBox.Text = entry.Title ?? "";
+                nameBox.Text = entry.Name ?? "";
+                _pendingPhoto = entry.PhotoPath ?? "";
+                _photoPickedForCurrent = false;
+                photoLabel.Text = "ছবি: " + (_pendingPhoto.Length > 0
+                    ? Path.GetFileName(_pendingPhoto) : "নেই");
+            };
             list.SelectedIndexChanged += (s, e) => {
                 int i = list.SelectedIndex;
                 if (i < 0 || i >= titleEditor.Entries.Count) return;
-                var entry = titleEditor.Entries[i];
-                titleBox.Text = entry.Title;
-                nameBox.Text = entry.Name;
-                pendingPhoto = entry.PhotoPath;
-                photoLabel.Text = "ছবি: " + ((entry.PhotoPath ?? "").Length > 0
-                    ? Path.GetFileName(entry.PhotoPath) : "নেই");
+                syncFromEntry(titleEditor.Entries[i]);
             };
+            // M-13: restore a half-edited entry stashed before the
+            // rebuild. Select first (handler syncs from the entry),
+            // then overwrite with the stashed boxes/photo.
+            if (rebuild && _titleStashValid[titleEditor.Org]) {
+                int org = titleEditor.Org;
+                int idx = _titleStashIndex[org];
+                if (idx >= 0 && idx < list.Items.Count)
+                    list.SelectedIndex = idx;
+                titleBox.Text = _titleStashTitle[org];
+                nameBox.Text = _titleStashName[org];
+                _pendingPhoto = _titleStashPhoto[org] ?? "";
+                _photoPickedForCurrent = _titleStashPhotoPicked[org];
+                photoLabel.Text = "ছবি: " + (_pendingPhoto.Length > 0
+                    ? Path.GetFileName(_pendingPhoto) : "নেই");
+                _titleStashValid[org] = false;
+            }
             ActionButton("ছবি বেছে নিন", 340, y + 112, 150, (s, e) => {
                 using (var dlg = new OpenFileDialog { Filter = "ছবি|*.jpg;*.jpeg;*.png" }) {
                     if (dlg.ShowDialog() != DialogResult.OK) return;
@@ -202,7 +254,8 @@ namespace BanshkhaliJamaatStudio
                         string dest = Path.Combine(dir,
                             Guid.NewGuid().ToString("N") + Path.GetExtension(dlg.FileName));
                         File.Copy(dlg.FileName, dest, false);
-                        pendingPhoto = dest;
+                        _pendingPhoto = dest;
+                        _photoPickedForCurrent = true;
                         photoLabel.Text = "ছবি: " + Path.GetFileName(dest);
                     } catch (Exception ex) {
                         ErrorLog.Append(_baseDir, "TitlePhotoPick", ex);
@@ -210,19 +263,55 @@ namespace BanshkhaliJamaatStudio
                     }
                 }
             });
-            ActionButton("সেভ / যোগ করুন", 340, y + 158, 150, (s, e) => {
+            /* M-12: "সেভ করুন" renames/updates the selected entry
+               in place; adding is the explicit separate button.
+               After either, the list text, selection and boxes all
+               show the saved entry. */
+            Action<bool> saveTitle = forceAdd => {
                 if (titleBox.Text.Trim().Length == 0) {
                     MessageBox.Show("পদবি লিখুন।"); return;
                 }
-                bool added = titleEditor.Save(list.SelectedIndex,
-                    titleBox.Text, nameBox.Text, pendingPhoto);
-                if (added) list.Items.Add(titleBox.Text.Trim());
+                int selected = list.SelectedIndex;
+                // a brand-new title must not inherit the selected
+                // person's photo unless one was picked for it (M-12)
+                string photo = forceAdd && !_photoPickedForCurrent
+                    ? "" : _pendingPhoto;
+                titleEditor.Save(selected,
+                    titleBox.Text, nameBox.Text, photo, forceAdd);
+                /* Rebuild the list from the entries: Save may insert
+                   before the final সদস্য, update an existing title,
+                   or merge away a duplicate — rebuilding keeps the
+                   UI exactly in sync in every case. */
+                string savedTitle = titleBox.Text.Trim();
+                list.BeginUpdate();
+                list.Items.Clear();
+                foreach (var entry in titleEditor.Entries)
+                    list.Items.Add(entry.Title);
+                list.EndUpdate();
+                int savedIndex = -1;
+                for (int i = 0; i < titleEditor.Entries.Count; i++)
+                    if (titleEditor.Entries[i].Title == savedTitle) {
+                        savedIndex = i; break;
+                    }
+                if (savedIndex >= 0) {
+                    list.SelectedIndex = savedIndex; // handler syncs
+                    syncFromEntry(titleEditor.Entries[savedIndex]);
+                }
                 if (SaveTitles()) MessageBox.Show("সেভ হয়েছে।");
-            }, primary: true);
-            ActionButton("বাদ দিন", 500, y + 158, 110, (s, e) => {
+            };
+            ActionButton("সেভ করুন", 340, y + 158, 130,
+                (s, e) => saveTitle(false), primary: true);
+            ActionButton("নতুন যোগ করুন", 478, y + 158, 150,
+                (s, e) => saveTitle(true));
+            ActionButton("বাদ দিন", 636, y + 158, 110, (s, e) => {
                 int i = list.SelectedIndex;
                 if (!titleEditor.DeleteAt(i)) return;
                 list.Items.RemoveAt(i);
+                // M-12: nothing of the deleted entry stays in the boxes
+                list.SelectedIndex = -1;
+                titleBox.Text = ""; nameBox.Text = "";
+                _pendingPhoto = ""; _photoPickedForCurrent = false;
+                photoLabel.Text = "ছবি: নেই";
                 SaveTitles();
             });
             y += 248;
@@ -242,15 +331,26 @@ namespace BanshkhaliJamaatStudio
             ActionButton("আপডেট চেক করুন", 24, y, 200, (s, e) => CheckUpdate(status), primary: true);
         }
 
+        /* M-29: the status label may be disposed / Settings left
+           while a background update step finishes — never write to
+           a stale label. */
+        void SetUpdateStatus(Label status, string text)
+        {
+            if (status == null || status.IsDisposed || !_onSettings)
+                return;
+            try { status.Text = text; } catch { }
+        }
+
         void CheckUpdate(Label status)
         {
             if (ExportGuard.IsRunning) {
-                status.Text = "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।";
+                SetUpdateStatus(status,
+                    "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
                 return;
             }
             if (_updateBusy) return;
             _updateBusy = true;
-            status.Text = "আপডেট চেক হচ্ছে…";
+            SetUpdateStatus(status, "আপডেট চেক হচ্ছে…");
             var thread = new Thread(() => {
                 try {
                     string url = IniFile.Get(_settings, "UpdateManifestUrl", AppInfo.DefaultManifestUrl);
@@ -258,15 +358,21 @@ namespace BanshkhaliJamaatStudio
                     if (UpdateCore.CompareVersions(manifest.version, AppInfo.Version) <= 0) {
                         UiInvoke(() => {
                             _updateBusy = false;
-                            status.Text = "আপনার সংস্করণই সর্বশেষ (v" + AppInfo.Version +
-                                ") — সার্ভারে v" + manifest.version + "।";
+                            SetUpdateStatus(status,
+                                "আপনার সংস্করণই সর্বশেষ (v" + AppInfo.Version +
+                                ") — সার্ভারে v" + manifest.version + "।");
                         });
                         return;
                     }
                     UiInvoke(() => {
+                        if (status == null || status.IsDisposed
+                                || !_onSettings) {
+                            _updateBusy = false; return;
+                        }
                         if (ExportGuard.IsRunning) {
                             _updateBusy = false;
-                            status.Text = "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।";
+                            SetUpdateStatus(status,
+                                "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
                             return;
                         }
                         var answer = MessageBox.Show(
@@ -276,14 +382,23 @@ namespace BanshkhaliJamaatStudio
                         if (answer == DialogResult.Yes) DownloadAndApply(manifest, status);
                         else {
                             _updateBusy = false;
-                            status.Text = "আপডেট পরে করা যাবে।";
+                            SetUpdateStatus(status, "আপডেট পরে করা যাবে।");
                         }
+                    });
+                } catch (InvalidDataException ex) {
+                    // m-17: bad/non-https manifest — show Core's own
+                    // Bengali reason, not a misleading internet error
+                    ErrorLog.Append(_baseDir, "CheckUpdate", ex);
+                    UiInvoke(() => {
+                        _updateBusy = false;
+                        SetUpdateStatus(status, ex.Message);
                     });
                 } catch (Exception ex) {
                     ErrorLog.Append(_baseDir, "CheckUpdate", ex);
                     UiInvoke(() => {
                         _updateBusy = false;
-                        status.Text = "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।";
+                        SetUpdateStatus(status,
+                            "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।");
                     });
                 }
             });
@@ -295,19 +410,37 @@ namespace BanshkhaliJamaatStudio
         {
             if (ExportGuard.IsRunning) {
                 _updateBusy = false;
-                status.Text = "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।";
+                SetUpdateStatus(status,
+                    "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
                 return;
             }
-            status.Text = "ডাউনলোড হচ্ছে…";
+            SetUpdateStatus(status, "ডাউনলোড হচ্ছে…");
             var thread = new Thread(() => {
                 try {
                     string tmpZip = Path.Combine(Path.GetTempPath(),
                         "bj-update-" + manifest.version + "-"
                         + Guid.NewGuid().ToString("N") + ".zip");
                     ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                    using (var wc = new WebClient()) {
+                    using (var wc = new WebClient())
+                    using (var done = new ManualResetEventSlim(false)) {
                         UpdateCore.SetNoCacheHeaders(wc);
-                        wc.DownloadFile(UpdateCore.CacheBustUrl(manifest.zipUrl), tmpZip);
+                        Exception downloadError = null;
+                        wc.DownloadFileCompleted += (s, e) => {
+                            downloadError = e.Error;
+                            done.Set();
+                        };
+                        wc.DownloadFileAsync(new Uri(
+                            UpdateCore.CacheBustUrl(manifest.zipUrl)),
+                            tmpZip);
+                        // M-29: a stalled download must not hang the
+                        // update forever — cancel after 120 seconds
+                        if (!done.Wait(120000)) {
+                            try { wc.CancelAsync(); } catch { }
+                            done.Wait(5000);
+                            throw new TimeoutException(
+                                "ডাউনলোডে বেশি সময় লাগছে — ইন্টারনেট চেক করে আবার চেষ্টা করুন।");
+                        }
+                        if (downloadError != null) throw downloadError;
                     }
                     if (!UpdateCore.VerifySha256(tmpZip, manifest.sha256))
                         throw new InvalidDataException("ডাউনলোড করা ফাইল যাচাই হয়নি (SHA-256 মেলেনি)।");
@@ -330,11 +463,31 @@ namespace BanshkhaliJamaatStudio
                         Process.Start(exePath);
                         Application.Exit();
                     });
+                } catch (InvalidDataException ex) {
+                    // m-17: Core's Bengali reason (https/verify/etc.)
+                    ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
+                    UiInvoke(() => {
+                        _updateBusy = false;
+                        SetUpdateStatus(status, "আপডেট হয়নি: " + ex.Message);
+                    });
+                } catch (TimeoutException ex) {
+                    ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
+                    UiInvoke(() => {
+                        _updateBusy = false;
+                        SetUpdateStatus(status, "আপডেট হয়নি: " + ex.Message);
+                    });
+                } catch (WebException ex) {
+                    ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
+                    UiInvoke(() => {
+                        _updateBusy = false;
+                        SetUpdateStatus(status,
+                            "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।");
+                    });
                 } catch (Exception ex) {
                     ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
                     UiInvoke(() => {
                         _updateBusy = false;
-                        status.Text = "আপডেট হয়নি: " + ex.Message;
+                        SetUpdateStatus(status, "আপডেট হয়নি: " + ex.Message);
                     });
                 }
             });

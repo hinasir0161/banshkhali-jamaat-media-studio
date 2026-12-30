@@ -123,3 +123,25 @@ User test steps:
       thumbnail generation speed on low-config PC, timeline drag,
       WMP preview inset after resize, single-instance warning,
       unsaved-changes prompt, Ctrl+S/Ctrl+E
+
+## v0.9.0 (2026-12-30) — Blueprint Phase 4: remaining glitches
+- [x] Audit vs code-review.md: Major already-fixed M-01/M-02/M-28/M-36,
+      Minor already-fixed m-01/m-20; all other Major/Minor fixed or
+      completed in this phase (see release report table)
+- [x] Build 0 warnings/0 errors; exe PE32 x86; ffmpeg.exe PE32 x86
+- [x] Harness 233/233 (197 previous, updated expectations for legacy-id
+      + quality default + ticker crop, +36 new: NumText Bengali/comma,
+      grapheme count/ellipsize, placeholder, committee split, title
+      tombstone/rename/force-add, known-id, kicker fields, export
+      validation, apad/atrim, volume-after-loudnorm, noautorotate,
+      displaymatrix probe, clock hours, progress smoothing, version
+      suffix, https manifest, signed-URL cache-bust skip, zip-slip,
+      recent prune/remove, backup cleanup, thumb cache cap)
+- [x] Real FFmpeg export via app filtergraph (tests/output-v090/):
+      video-wide-news ticker ON, 2 clips (8s short-audio + 6s silent)
+      1920x1080 H.264+AAC exactly 14.0s, frames checked (panel/chip/
+      speaker/logo/ticker on-screen inside viewport at 2s)
+- [x] Card smoke PNG 1080x1080 dimension checked (mirror sample —
+      C# GDI+ renderer is Windows-only, no libgdiplus on Linux)
+- [ ] User PC (Phase 5): WMP overlay compositing, EXIF photo, rotated
+      phone clip direction, preview seek/end, DPI scaling, notice PDF
