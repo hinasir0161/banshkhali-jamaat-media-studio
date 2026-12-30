@@ -281,8 +281,8 @@ class Harness
         Check("chip locator window 0-4.5",
             xargs.Contains("between(t\\,0\\,4.5)"));
         Check("progress pipe", xargs.Contains("-progress pipe:1"));
-        Check("total duration intro3+main+outro3.5",
-            Math.Abs(plan.TotalDuration - 23.5) < 0.01);
+        Check("total duration intro2.2+main+outro2.5",
+            Math.Abs(plan.TotalDuration - 21.7) < 0.01);
         var plan2 = new VideoExportPlan { DesignId = "video-wide-news",
             OutputPath = "n.mp4" };
         plan2.Clips.Add(new ClipItem { Path = "c.mp4", Duration = 30, HasAudio = true });
@@ -619,9 +619,11 @@ class Harness
         var defOpt = new VideoOptionsData();
         Check("ticker+shine+strap default off",
             !defOpt.TickerOn && !defOpt.LogoShine && !defOpt.PersistentStrap);
-        Check("intro 3s outro 3.5s defaults",
-            defOpt.TitleDur == 3 && defOpt.OutroDur == 3.5
-            && defOpt.HeadlineDur == 5.5 && defOpt.LocatorDur == 4.5);
+        Check("intro 2.2s outro 2.5s staggered defaults",
+            defOpt.TitleDur == 2.2 && defOpt.OutroDur == 2.5
+            && defOpt.HeadlineDur == 5.0 && defOpt.LocatorDur == 3.5
+            && defOpt.LogoSize == 0 && defOpt.LowerStart == 5.8
+            && new SpeakerEntry().Start == 5.8);
         // old partial options JSON: new members missing -> defaults, no crash
         string optPath = Path.Combine(dir, "oldopt.bjstudio");
         File.WriteAllText(optPath,
@@ -631,30 +633,35 @@ class Harness
         Check("old options coalesce to timing defaults",
             oldOptProj.VideoOptions.Quality == 2
             && !oldOptProj.VideoOptions.TickerOn
-            && oldOptProj.VideoOptions.HeadlineDur == 5.5);
+            && oldOptProj.VideoOptions.HeadlineDur == 5.0);
 
         // element windows (blueprint table)
         double ws, we;
         VideoTiming.WindowFor("video-square-news", "panel", defOpt, 6, out ws, out we);
-        Check("headline panel 0.5-6s", ws == 0.5 && we == 6);
+        Check("headline panel 0.4-5.4s (before speaker)", ws == 0.4 && Math.Abs(we - 5.4) < 0.01);
         VideoTiming.WindowFor("video-square", "panel", defOpt, 5.4, out ws, out we);
-        Check("quote panel 0.5 + word-count duration",
-            ws == 0.5 && Math.Abs(we - 5.9) < 0.01);
+        Check("quote panel 0.4 + word-count duration",
+            ws == 0.4 && Math.Abs(we - 5.8) < 0.01);
         VideoTiming.WindowFor("video-wide", "chip", defOpt, 6, out ws, out we);
-        Check("locator chip 0-4.5s", ws == 0 && we == 4.5);
+        Check("locator chip 0-3.5s", ws == 0 && we == 3.5);
         VideoTiming.WindowFor("video-wide", "logo", defOpt, 6, out ws, out we);
         Check("logo bug whole video", ws == 0 && we < 0);
-        VideoTiming.WindowFor("video-press", "backdrop", defOpt, 6, out ws, out we);
-        Check("press backdrop whole video", we < 0);
+        var pressSpec = VideoDesigns.Spec("video-press");
+        Check("press rebuilt full-frame, no backdrop layer",
+            pressSpec.FootW == 1920 && pressSpec.FootH == 1080
+            && Array.IndexOf(pressSpec.Layers, "backdrop") < 0
+            && Array.IndexOf(pressSpec.Layers, "chip") >= 0);
         var strapOpt = new VideoOptionsData { PersistentStrap = true };
         VideoTiming.WindowFor("video-square-news", "panel", strapOpt, 6, out ws, out we);
         Check("persistent strap opt-in whole video", we < 0);
-        Check("quote duration formula min4 words*0.45 cap12",
-            VideoTiming.QuoteDuration("এক দুই") == 4
+        Check("quote duration formula min6 words*0.55 cap14",
+            VideoTiming.QuoteDuration("এক দুই") == 6
             && Math.Abs(VideoTiming.QuoteDuration(
-                "এক দুই তিন চার পাঁচ ছয় সাত আট নয় দশ") - 4.5) < 0.01
+                "এক দুই তিন চার পাঁচ ছয় সাত আট নয় দশ") - 6) < 0.01
+            && Math.Abs(VideoTiming.QuoteDuration(
+                string.Join(" ", System.Linq.Enumerable.Repeat("শব্দ", 20))) - 11) < 0.01
             && VideoTiming.QuoteDuration(
-                string.Join(" ", System.Linq.Enumerable.Repeat("শব্দ", 40))) == 12);
+                string.Join(" ", System.Linq.Enumerable.Repeat("শব্দ", 40))) == 14);
 
         // intro/outro optional per design
         var squareSpec = VideoDesigns.Spec("video-square");
@@ -869,7 +876,7 @@ class Harness
             SingleInstance.MayRun(true) && !SingleInstance.MayRun(false));
         Check("single instance mutex name stable",
             SingleInstance.MutexName.Contains("BanshkhaliJamaatMediaStudio"));
-        Check("version 0.9.1", AppInfo.Version == "0.9.1");
+        Check("version 0.9.2", AppInfo.Version == "0.9.2");
 
 
         // ================= v0.9.0 glitch phase (Phase 4) =================
@@ -1096,12 +1103,49 @@ class Harness
         Check("loudnorm+limiter+superfast+bt709", ga.Contains("loudnorm=I=-14")&&ga.Contains("alimiter")&&ga.Contains("superfast")&&ga.Contains("bt709"));
         Check("compare versions overflow safe", UpdateCore.CompareVersions("99999999999.0","1.0")>0);
 
+        // ===== v0.9.2 audit phase 3: video professionalism =====
+        double hs, he, fs2, fe;
+        VideoTiming.WindowFor("video-vertical", "header", defOpt, 8, out hs, out he);
+        VideoTiming.WindowFor("video-vertical", "footer", defOpt, 8, out fs2, out fe);
+        Check("vertical header+footer exit together", hs == fs2 && he == fe);
+        VideoTiming.WindowFor("video-song", "titletext", defOpt, 6, out hs, out he);
+        Check("song title after chip (no pile-up)", hs >= 1.2);
+        Check("return speaker 90s rule",
+            SpeakerTiming.DefaultDuration(new List<SpeakerEntry>{
+                new SpeakerEntry{Name="ক",Start=0,Duration=6}}, "ক", 50) == 4.5
+            && SpeakerTiming.DefaultDuration(new List<SpeakerEntry>{
+                new SpeakerEntry{Name="ক",Start=0,Duration=6}}, "ক", 120) == 6);
+        var blurPlan=new VideoExportPlan{DesignId="video-vertical",OutputPath="o.mp4"};
+        blurPlan.Clips.Add(new ClipItem{Path="c.mp4",Duration=20,HasAudio=true});
+        blurPlan.Clips.Add(new ClipItem{Path="d.mp4",Duration=10,HasAudio=true});
+        blurPlan.Opt.Framing=1;
+        string ba=FfmpegVideo.BuildExport(blurPlan);
+        Check("blur-fill framing graph", ba.Contains("gblur=sigma=28")&&ba.Contains("overlay=(W-w)/2:(H-h)/2"));
+        Check("join micro-fades, no speech-eating fade",
+            ba.Contains("afade=t=out:st=19.94:d=0.06")
+            && ba.Contains("afade=t=in:st=0:d=0.08"));
+        Check("quality CRF23/160k defaults", ba.Contains("-crf 23")&&ba.Contains("-b:a 160k"));
+        blurPlan.Opt.Framing=3;
+        Check("crop-top framing", FfmpegVideo.BuildExport(blurPlan).Contains("crop=1080:1920:((iw-ow)/2):0"));
+        var legacyFraming=new VideoOptionsData{Fill=false,Framing=-1};
+        legacyFraming.Normalize();
+        Check("legacy Fill=false maps to fit framing", legacyFraming.Framing==2);
+        var cardPlan=new VideoExportPlan{DesignId="video-wide",OutputPath="o.mp4"};
+        cardPlan.Clips.Add(new ClipItem{Path="c.mp4",Duration=20,HasAudio=true});
+        cardPlan.Layers.Add(new LayerFile("title","t.png",0,0,1920,1080));
+        cardPlan.Layers.Add(new LayerFile("titlelogo","l.png",820,160,280,280));
+        string ca=FfmpegVideo.BuildExport(cardPlan);
+        Check("card logo no squash flip", !ca.Contains("abs(cos(PI*t/0.9))"));
+        Check("ticker speed readable", !ga.Contains("mod(t*170"));
+
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {
             // args: --export-test <design> <layerDir> <output> <clip1> [clip2 ...]
             // clip spec: path|duration|audio|trimStart|trimEnd|mute|rotate
             var tp = new VideoExportPlan { DesignId = args[1], OutputPath = args[3] };
             tp.Opt.Quality = 0;
+            string bjFraming = Environment.GetEnvironmentVariable("BJ_FRAMING");
+            if (!string.IsNullOrEmpty(bjFraming)) tp.Opt.Framing = int.Parse(bjFraming);
             if (Environment.GetEnvironmentVariable("BJ_TICKER") == "1")
                 tp.Opt.TickerOn = true;
             if (Environment.GetEnvironmentVariable("BJ_SHINE") == "1")

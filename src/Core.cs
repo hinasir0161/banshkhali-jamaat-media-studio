@@ -34,7 +34,7 @@ namespace BanshkhaliJamaatStudio
                         return s;
                 }
             } catch { }
-            return "0.9.1";
+            return "0.9.2";
         }
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
@@ -1302,7 +1302,7 @@ namespace BanshkhaliJamaatStudio
                 Speakers = new List<SpeakerEntry>();
                 return Speakers;
             }
-            double start = VideoOptions != null ? VideoOptions.LowerStart : 1;
+            double start = VideoOptions != null ? VideoOptions.LowerStart : 5.8;
             double dur = VideoOptions != null ? VideoOptions.LowerDur : 6;
             Speakers = new List<SpeakerEntry> {
                 SpeakerTiming.FromLegacy(name, title,

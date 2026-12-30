@@ -6,13 +6,16 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
-Version 0.9.1 (Audit-fix Phase 1+2 — safety/correctness + weak-PC speed):
-export/update races locked, manifest path-traversal blocked, title/speaker
-wrong-person paths closed (force-add/rename/deleted-speaker/overlap),
-GDI+ speaker-photo thread safety, press backdrop geometry, ticker blank
-loop fixed, geq shine removed, timed layers window-trimmed, superfast
-default preset, loudnorm on main segment + limiter. Designs otherwise
-unchanged; old projects open.
+Version 0.9.2 (Audit-fix Phase 3 — video professionalism):
+press briefing rebuilt full-frame (no fake backdrop), broadcast-proportioned
+inset speaker bar with shadow, smaller logo bug by default, intro/outro
+shortened to 2.2s/2.5s with no squash flip, staggered defaults (chip 0-3.5s,
+headline 0.4-5.4s, first speaker 5.8s — no pile-up), quote panels readable
+(min 6s), vertical header/footer exit together, song title centred over a
+lower gradient with date chip, framing choices (centre/top/bottom crop,
+blurred-background fill, fit bars) matched in preview, click-free clip joins
+and speech-safe fades, CRF23/160k default quality, slower ticker without
+org/page repetition. Phases 1+2 safety/speed kept; old projects open.
 
 Version 0.9.0 (Blueprint Phase 4 — remaining Major/Minor glitches from
 the code-review audit fixed; designs/timing unchanged): preview overlay

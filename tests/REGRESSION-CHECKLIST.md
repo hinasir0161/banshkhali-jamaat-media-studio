@@ -150,3 +150,5 @@ User test steps:
 - [x] Harness 251/251 PASS (adversarial: manifest traversal/non-hex sha rejected, install whitelist, force-add/rename wrong-person impossible, deleted speakers stay deleted, overlap/end-beyond block export, ticker tiled/no geq, loudnorm+limiter+superfast+bt709)
 - [x] Build 0 warnings, exe+ffmpeg PE32 x86
 - [x] Real export video-wide-news ticker+flip 14.0s 1920x1080 bt709, wall 21.6s on VM (0.65x realtime; audit v0.9.0 wide 0.48x), loudness -14.56 LUFS, ticker non-blank frame t=12s
+
+- [x] v0.9.2 audit phase 3: harness 261/261 PASS, build 0 warnings, exe+ffmpeg PE32 x86, real exports all 11 video designs + press ticker + vertical blur-fill (16s main, wide/intro 20.7s with 2.2+2.5 cards), proof files/video-pro-proof.jpg. Loudness wide -15.6 LUFS integrated incl. silent clip+cards (main-segment loudnorm+limiter kept).

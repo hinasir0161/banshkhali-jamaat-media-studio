@@ -1421,10 +1421,15 @@ namespace BanshkhaliJamaatStudio
             SmallLabel("শব্দ ও ছবি", 24, y); y += 24;
             Host.Controls.Add(new Label { Text = "ফ্রেম:",
                 Location = new Point(24, y + 3), AutoSize = true });
+            _videoOpt.Normalize();
             _fillCombo = OptCombo(80, y, 244,
-                new[] { "ফ্রেম ভরিয়ে (crop)", "পুরোটা দেখিয়ে (কালো বার)" },
-                _videoOpt.Fill ? 0 : 1, idx => {
-                    _videoOpt.Fill = idx == 0;
+                new[] { "ফ্রেম ভরিয়ে (মাঝখান crop)",
+                    "ঝাপসা পেছনসহ পুরোটা (blur fill)",
+                    "পুরোটা দেখিয়ে (কালো বার)",
+                    "crop — মাথা/উপর রাখুন", "crop — নিচ রাখুন" },
+                _videoOpt.Framing, idx => {
+                    _videoOpt.Framing = idx;
+                    _videoOpt.Fill = idx != 2;
                     SchedulePreview();
                     if (!_previewPlaying || !_wmpOk) ExtractFramePreview();
                 });
@@ -1571,13 +1576,13 @@ namespace BanshkhaliJamaatStudio
             _introCheck = OptCheck("ইনট্রো কার্ড (শুরুতে)", 24, y,
                 _videoOpt.EffectiveIntro(spec), v => {
                     _videoOpt.IntroSetting = v ? 1 : 2;
-                    if (v && _videoOpt.TitleDur <= 0.1) _videoOpt.TitleDur = 3;
+                    if (v && _videoOpt.TitleDur <= 0.1) _videoOpt.TitleDur = 2.2;
                     UpdateTotalDuration(); SchedulePreview();
                 }); y += 30;
             _outroCheck = OptCheck("আউট্রো কার্ড (শেষে)", 24, y,
                 _videoOpt.EffectiveOutro(spec), v => {
                     _videoOpt.OutroSetting = v ? 1 : 2;
-                    if (v && _videoOpt.OutroDur <= 0.1) _videoOpt.OutroDur = 3.5;
+                    if (v && _videoOpt.OutroDur <= 0.1) _videoOpt.OutroDur = 2.5;
                     UpdateTotalDuration(); SchedulePreview();
                 }); y += 32;
             Host.Controls.Add(new Label { Text = "ইনট্রো:",
@@ -1608,8 +1613,8 @@ namespace BanshkhaliJamaatStudio
             Host.Controls.Add(new Label { Text = "মান:",
                 Location = new Point(24, y + 3), AutoSize = true });
             _qualityCombo = OptCombo(70, y, 254,
-                new[] { "ছোট আপলোড (দ্রুত) — সুপারিশ (দুর্বল PC)",
-                    "সাধারণ", "উচ্চ মান" },
+                new[] { "ভালো মান, দ্রুত — সুপারিশ (দুর্বল PC)",
+                    "সাধারণ (আরও ভালো)", "উচ্চ মান (ধীর)" },
                 _videoOpt.Quality, idx => _videoOpt.Quality = idx);
             y += 40;
             // Export button/progress/ETA live in the header (top-right,
@@ -1705,12 +1710,15 @@ namespace BanshkhaliJamaatStudio
                 sp.PhotoPath = sel.PhotoPath;
             }
             sp.Start = Math.Round(MainPreviewTime(), 2);
+            // first speaker defaults AFTER the headline leaves, so
+            // chip+headline+name never pile up (audit phase 3)
+            if (_speakers.Count == 0 && sp.Start < 5.8) sp.Start = 5.8;
             if (_clips.Count == 0 && _speakers.Count > 0) {
                 double lastEnd = 0;
                 foreach (var e in _speakers) lastEnd = Math.Max(lastEnd, e.End);
                 sp.Start = Math.Round(lastEnd + 0.3, 2);
             }
-            sp.Duration = SpeakerTiming.DefaultDuration(_speakers, sp.Name);
+            sp.Duration = SpeakerTiming.DefaultDuration(_speakers, sp.Name, sp.Start);
             _speakers.Add(sp);
             _speakersDeletedAll = false;
             MarkDirty();
@@ -2419,7 +2427,8 @@ namespace BanshkhaliJamaatStudio
             string path = clip.Path;
             double pos = Math.Max(0, _previewPos);
             int rotate = clip.Rotate;
-            bool fill = _videoOpt.Fill;
+            _videoOpt.Normalize();
+            int framing = _videoOpt.Framing;
             var spec = VideoDesigns.Spec(_type.Id);
             int tw = 720;
             int th = Math.Max(2, (int)Math.Round(
@@ -2433,14 +2442,27 @@ namespace BanshkhaliJamaatStudio
                     string rot = rotate == 90 ? "transpose=1,"
                         : rotate == 270 ? "transpose=2,"
                         : rotate == 180 ? "hflip,vflip," : "";
-                    string fit = fill
-                        ? "scale=" + tw + ":" + th
+                    // same framing maths as export (preview=export)
+                    string fit;
+                    if (framing == 1)
+                        fit = "split[fb][ff];[fb]scale=" + tw + ":" + th
                             + ":force_original_aspect_ratio=increase,crop="
-                            + tw + ":" + th
-                        : "scale=" + tw + ":" + th
+                            + tw + ":" + th + ",gblur=sigma=16,"
+                            + "eq=brightness=-0.12:saturation=0.85[bg];"
+                            + "[ff]scale=" + tw + ":" + th
+                            + ":force_original_aspect_ratio=decrease[fg];"
+                            + "[bg][fg]overlay=(W-w)/2:(H-h)/2";
+                    else if (framing == 2)
+                        fit = "scale=" + tw + ":" + th
                             + ":force_original_aspect_ratio=decrease,pad="
                             + tw + ":" + th
                             + ":(ow-iw)/2:(oh-ih)/2:color=0x072C1E";
+                    else
+                        fit = "scale=" + tw + ":" + th
+                            + ":force_original_aspect_ratio=increase,crop="
+                            + tw + ":" + th + ":((iw-ow)/2)"
+                            + (framing == 3 ? ":0"
+                               : framing == 4 ? ":(ih-oh)" : "");
                     // M5: -noautorotate — ffmpeg must not auto-rotate
                     // AND apply our transpose (double rotation); the
                     // transpose below is the single rotation, exactly
@@ -2704,7 +2726,7 @@ namespace BanshkhaliJamaatStudio
                         totalSec += _videoOpt.TitleDur;
                     if (_videoOpt.EffectiveOutro(spec))
                         totalSec += _videoOpt.OutroDur;
-                    long estimate = (long)(totalSec * (_videoOpt.Quality == 0 ? 0.6 : 1.4)
+                    long estimate = (long)(totalSec * (_videoOpt.Quality == 0 ? 1.0 : _videoOpt.Quality == 1 ? 1.5 : 2.5)
                         * 1024 * 1024);
                     if (drive.AvailableFreeSpace < estimate * 2
                         && MessageBox.Show("ডিস্কে জায়গা কম মনে হচ্ছে (ফাঁকা: "
@@ -2905,7 +2927,7 @@ namespace BanshkhaliJamaatStudio
         {
             o.Normalize();
             return new VideoOptionsData {
-                Fill = o.Fill, Volume = o.Volume, Loudnorm = o.Loudnorm,
+                Fill = o.Fill, Framing = o.Framing, Volume = o.Volume, Loudnorm = o.Loudnorm,
                 Fade = o.Fade, Animation = o.Animation, LogoOn = o.LogoOn,
                 LogoPos = o.LogoPos, LogoSize = o.LogoSize, Quality = o.Quality,
                 TitleDur = o.TitleDur, OutroDur = o.OutroDur,

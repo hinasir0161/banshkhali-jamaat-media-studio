@@ -75,7 +75,7 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public string Name = "";
         [DataMember] public string Title = "";
         [DataMember] public string PhotoPath = "";
-        [DataMember] public double Start = 1;
+        [DataMember] public double Start = 5.8;
         [DataMember] public double Duration = 6;
         public double End { get { return Start + Duration; } }
         public void Normalize()
@@ -95,12 +95,22 @@ namespace BanshkhaliJamaatStudio
     public static class SpeakerTiming
     {
         /* First appearance 6s (0.5 in + 5 hold + 0.5 out); the same
-           person returning gets 4.5s (blueprint return rule). */
+           person returning within 90s gets 4.5s, after a >90s gap
+           the full 6s again (blueprint return rule, audit M15). */
         public static double DefaultDuration(List<SpeakerEntry> existing, string name)
+        { return DefaultDuration(existing, name, -1); }
+        public static double DefaultDuration(List<SpeakerEntry> existing,
+            string name, double atTime)
         {
-            if (existing != null && !string.IsNullOrEmpty(name))
+            if (existing != null && !string.IsNullOrEmpty(name)) {
+                double lastEnd = -1;
                 foreach (var s in existing)
-                    if (s != null && s.Name == name) return 4.5;
+                    if (s != null && s.Name == name
+                        && ClipItem.IsFinite(s.End))
+                        lastEnd = Math.Max(lastEnd, s.End);
+                if (lastEnd >= 0)
+                    return atTime >= 0 && atTime - lastEnd > 90 ? 6 : 4.5;
+            }
             return 6;
         }
         public static void SortByTime(List<SpeakerEntry> list)
@@ -192,7 +202,7 @@ namespace BanshkhaliJamaatStudio
             var s = new SpeakerEntry {
                 Name = name ?? "", Title = title ?? "",
                 PhotoPath = photoPath ?? "",
-                Start = start < 0 || !ClipItem.IsFinite(start) ? 1 : start,
+                Start = start < 0 || !ClipItem.IsFinite(start) ? 5.8 : start,
                 Duration = duration <= 0 || !ClipItem.IsFinite(duration)
                     ? 6 : duration };
             s.Normalize();
@@ -203,18 +213,23 @@ namespace BanshkhaliJamaatStudio
     [DataContract]
     public class VideoOptionsData
     {
-        [DataMember] public bool Fill = true;        // fill frame (crop) vs fit (bars)
+        [DataMember] public bool Fill = true;        // legacy: fill frame (crop) vs fit (bars)
+        /* Framing (audit phase 3): 0 centre-crop fill, 1 blurred-bg
+           fill (whole picture, no subject loss), 2 fit with bars,
+           3 crop keeping top (heads), 4 crop keeping bottom.
+           -1 = member missing in an old project -> derive from Fill. */
+        [DataMember] public int Framing = -1;
         [DataMember] public double Volume = 1.0;     // 0..1.5
         [DataMember] public bool Loudnorm = true;
         [DataMember] public bool Fade = true;
         [DataMember] public bool Animation = true;
         [DataMember] public bool LogoOn = true;
         [DataMember] public int LogoPos = 0;         // 0 right, 1 left
-        [DataMember] public int LogoSize = 1;        // 0 small, 1 medium, 2 large
+        [DataMember] public int LogoSize = 0;        // small bug is the broadcast default (audit)        // 0 small, 1 medium, 2 large
         [DataMember] public int Quality = 0;         // 0 fast (recommended, weak PC), 1 normal, 2 high
-        [DataMember] public double TitleDur = 3;     // intro card (blueprint 3s)
-        [DataMember] public double OutroDur = 3.5;   // outro card (blueprint 3.5s)
-        [DataMember] public double LowerStart = 1;   // legacy single-speaker
+        [DataMember] public double TitleDur = 2.2;   // intro card (shortened, audit)
+        [DataMember] public double OutroDur = 2.5;   // outro card (shortened, audit)
+        [DataMember] public double LowerStart = 5.8;   // legacy single-speaker
         [DataMember] public double LowerDur = 6;     // legacy single-speaker
         // v0.7.0 timing options (missing in old projects = defaults below)
         [DataMember] public bool TickerOn = false;       // default OFF
@@ -222,31 +237,33 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public bool PersistentStrap = false;// headline whole video, opt-in
         [DataMember] public int IntroSetting = 0;   // 0 design default, 1 on, 2 off
         [DataMember] public int OutroSetting = 0;   // 0 design default, 1 on, 2 off
-        [DataMember] public double HeadlineDur = 5.5;
-        [DataMember] public double LocatorDur = 4.5;
+        [DataMember] public double HeadlineDur = 5.0;
+        [DataMember] public double LocatorDur = 3.5;
         public void Normalize()
         {
             // every double finite-clamped (M25): Infinity previously
             // survived TitleDur/HeadlineDur and reached ffmpeg as -t inf
             Volume = ClipItem.ClampFinite(Volume, 1.0, 0, 1.5);
             if (LogoPos < 0 || LogoPos > 1) LogoPos = 0;
-            if (LogoSize < 0 || LogoSize > 2) LogoSize = 1;
+            if (LogoSize < 0 || LogoSize > 2) LogoSize = 0;
+            if (Framing < 0 || Framing > 4) Framing = Fill ? 0 : 2;
+            Fill = Framing != 2;
             if (Quality < 0 || Quality > 2) Quality = 0;
             TitleDur = ClipItem.IsFinite(TitleDur) && TitleDur >= 0
-                ? Math.Min(TitleDur, 120) : 3;
+                ? Math.Min(TitleDur, 120) : 2.2;
             OutroDur = ClipItem.IsFinite(OutroDur) && OutroDur >= 0
-                ? Math.Min(OutroDur, 120) : 3.5;
-            LowerStart = ClipItem.IsFinite(LowerStart) && LowerStart >= 0
-                ? Math.Min(LowerStart, 86400) : 1;
+                ? Math.Min(OutroDur, 120) : 2.5;
+            LowerStart = ClipItem.IsFinite(LowerStart) && LowerStart > 0
+                ? Math.Min(LowerStart, 86400) : 5.8; // missing member = staggered default
             LowerDur = ClipItem.IsFinite(LowerDur) && LowerDur > 0
                 ? Math.Min(LowerDur, 3600) : 6;
             if (IntroSetting < 0 || IntroSetting > 2) IntroSetting = 0;
             if (OutroSetting < 0 || OutroSetting > 2) OutroSetting = 0;
             // 0 = member missing in an old/partial file -> blueprint default
             HeadlineDur = ClipItem.IsFinite(HeadlineDur) && HeadlineDur > 0
-                ? Math.Min(HeadlineDur, 600) : 5.5;
+                ? Math.Min(HeadlineDur, 600) : 5.0;
             LocatorDur = ClipItem.IsFinite(LocatorDur) && LocatorDur > 0
-                ? Math.Min(LocatorDur, 600) : 4.5;
+                ? Math.Min(LocatorDur, 600) : 3.5;
         }
         /* True when any timing/volume value is NaN/Infinity — export
            blocks on this instead of silently normalising (C6/M25). */
@@ -274,21 +291,22 @@ namespace BanshkhaliJamaatStudio
        main footage timeline; end < 0 means whole video. */
     public static class VideoTiming
     {
-        public const double HeadlineStart = 0.5;   // + HeadlineDur 5.5 = gone by 6s
-        public const double QuoteStart = 0.5;
+        public const double HeadlineStart = 0.4;   // + HeadlineDur 5 = gone by 5.4s, before default speaker 5.8s
+        public const double QuoteStart = 0.4;
         public const double LocatorStart = 0;      // + LocatorDur 4.5
         public const double SpeakerIn = 0.5, SpeakerOut = 0.5;
         public const double LogoBuild = 0.8;
         public const double LogoCycle = 30;        // shine/flip at most every 30s
 
-        /* Quote panel: words x 0.45s, at least 4s, at most 12s. */
+        /* Quote panel: words x 0.55s, at least 6s (readable twice,
+           audit), at most 14s. */
         public static double QuoteDuration(string quoteText)
         {
             int words = 0;
             if (!string.IsNullOrEmpty(quoteText))
                 words = quoteText.Split(new[] { ' ', '\n', '\r', '\t' },
                     StringSplitOptions.RemoveEmptyEntries).Length;
-            return Math.Max(4, Math.Min(12, words * 0.45));
+            return Math.Max(6, Math.Min(14, words * 0.55));
         }
         static bool IsQuoteDesign(string designId)
         {
@@ -314,10 +332,14 @@ namespace BanshkhaliJamaatStudio
                 case "titletext": case "shade": {
                     if (opt.PersistentStrap) { start = 0; end = -1; break; }
                     bool quote = IsQuoteDesign(designId)
-                        && (kind == "panel" || kind == "footer");
+                        && (kind == "panel" || kind == "footer"
+                            || kind == "header"); // vertical header+footer exit together
                     if (quote) {
                         start = QuoteStart;
                         end = QuoteStart + (quoteSeconds > 0 ? quoteSeconds : 6);
+                    } else if (designId == "video-song") {
+                        // chip first, title after it leaves (no pile-up)
+                        start = 1.2; end = 5.4; // gone before default speaker 5.8
                     } else {
                         start = HeadlineStart;
                         end = HeadlineStart + opt.HeadlineDur;
@@ -419,10 +441,12 @@ namespace BanshkhaliJamaatStudio
                 "header","chip","logo"),
             new VideoSpec("video-speech", 1080,1080, 0,0,1080,1080, false,
                 "panel","chip","logo"),
-            new VideoSpec("video-press", 1920,1080, 0,430,1920,460, false,
-                "backdrop","panel","tickerbar","ticker","logo"),
+            // press rebuilt (audit 3.5/10): full-frame footage, no fake
+            // backdrop strip; lower strap + ticker like a real briefing
+            new VideoSpec("video-press", 1920,1080, 0,0,1920,1080, false,
+                "panel","tickerbar","ticker","chip","logo"),
             new VideoSpec("video-song", 1920,1080, 0,0,1920,1080, false,
-                "shade","titletext","logo"),
+                "shade","titletext","chip","logo"),
             new VideoSpec("video-intro", 1080,1080, 0,0,1080,1080, true,
                 "chip","logo"),
             new VideoSpec("video-portrait", 1080,1350, 0,0,1080,1350, false,
@@ -740,7 +764,7 @@ namespace BanshkhaliJamaatStudio
                     int viewW = Math.Max(200, spec.W - l.X);
                     int tw = Math.Max(2, l.W);
                     int copies = viewW / tw + 2; // n*tw >= tw+viewW
-                    double speed = Math.Max(80, Math.Min(170, tw / 14.0));
+                    double speed = Math.Max(70, Math.Min(120, tw / 18.0)); // readable Bengali pace
                     string cropX = "mod(t*" + N(speed) + "\\," + tw + ")";
                     var splitOut = new StringBuilder();
                     var stackIn = new StringBuilder();
@@ -865,22 +889,52 @@ namespace BanshkhaliJamaatStudio
                 var c = plan.Clips[i];
                 string rot = c.Rotate == 90 ? "transpose=1," : c.Rotate == 270 ? "transpose=2,"
                     : c.Rotate == 180 ? "hflip,vflip," : "";
-                string fit = o.Fill
-                    ? "scale=" + spec.FootW + ":" + spec.FootH
-                      + ":force_original_aspect_ratio=increase,crop=" + spec.FootW + ":" + spec.FootH
-                    : "scale=" + spec.FootW + ":" + spec.FootH
-                      + ":force_original_aspect_ratio=decrease,pad=" + spec.FootW + ":" + spec.FootH
-                      + ":(ow-iw)/2:(oh-ih)/2:color=0x072C1E";
-                f.Add("[" + clipInput[i] + ":v]" + rot + fit
-                    + ",fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v" + i + "]");
+                string fit;
+                if (o.Framing == 1) {
+                    // blurred-background fill: whole picture kept, the
+                    // bars are a blurred/darkened copy of the footage
+                    // itself (broadcast reframe, no subject loss)
+                    f.Add("[" + clipInput[i] + ":v]" + rot + "split[fb" + i + "][ff" + i + "]");
+                    f.Add("[fb" + i + "]scale=" + spec.FootW + ":" + spec.FootH
+                        + ":force_original_aspect_ratio=increase,crop="
+                        + spec.FootW + ":" + spec.FootH
+                        + ",gblur=sigma=28,eq=brightness=-0.12:saturation=0.85[bg" + i + "]");
+                    f.Add("[ff" + i + "]scale=" + spec.FootW + ":" + spec.FootH
+                        + ":force_original_aspect_ratio=decrease[fg" + i + "]");
+                    fit = null;
+                    f.Add("[bg" + i + "][fg" + i + "]overlay=(W-w)/2:(H-h)/2"
+                        + ",fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v" + i + "]");
+                } else {
+                    string cropY = o.Framing == 3 ? ":0"
+                        : o.Framing == 4 ? ":(ih-oh)" : "";
+                    fit = o.Framing != 2
+                        ? "scale=" + spec.FootW + ":" + spec.FootH
+                          + ":force_original_aspect_ratio=increase,crop="
+                          + spec.FootW + ":" + spec.FootH + ":((iw-ow)/2)" + cropY
+                        : "scale=" + spec.FootW + ":" + spec.FootH
+                          + ":force_original_aspect_ratio=decrease,pad=" + spec.FootW + ":" + spec.FootH
+                          + ":(ow-iw)/2:(oh-ih)/2:color=0x072C1E";
+                    f.Add("[" + clipInput[i] + ":v]" + rot + fit
+                        + ",fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v" + i + "]");
+                }
                 // pad/trim every segment to its exact effective length
                 // so short audio can never desync later clips (M-25)
                 string aFit = ",apad,atrim=0:" + N(Math.Max(0.1, c.EffectiveDuration))
                     + ",asetpts=PTS-STARTPTS";
-                if (c.HasAudio)
+                if (c.HasAudio) {
+                    // 60ms micro-fades at clip joins only: no click /
+                    // level jump, no speech eaten at the very start/end
+                    double cd = Math.Max(0.1, c.EffectiveDuration);
+                    string joinFade = "";
+                    if (plan.Clips.Count > 1 && cd > 0.4) {
+                        if (i > 0) joinFade += ",afade=t=in:st=0:d=0.06";
+                        if (i < plan.Clips.Count - 1)
+                            joinFade += ",afade=t=out:st=" + N(cd - 0.06) + ":d=0.06";
+                    }
                     f.Add("[" + clipInput[i] + ":a]aresample=48000,"
                         + "aformat=sample_fmts=fltp:channel_layouts=stereo,asetpts=PTS-STARTPTS,"
-                        + "volume=" + (c.Mute ? "0" : "1") + aFit + "[a" + i + "]");
+                        + "volume=" + (c.Mute ? "0" : "1") + joinFade + aFit + "[a" + i + "]");
+                }
                 else
                     f.Add("[" + silenceInput["clip" + i] + ":a]asetpts=PTS-STARTPTS"
                         + aFit + "[a" + i + "]");
@@ -976,39 +1030,47 @@ namespace BanshkhaliJamaatStudio
             double total = Math.Max(0.1, plan.TotalDuration);
             string vChain = "[" + finalV + "]";
             if (o.Fade) {
-                double fd = Math.Min(0.6, total / 4);
+                double fd = Math.Min(0.35, total / 4);
                 vChain += "fade=t=in:st=0:d=" + N(fd)
                         + ",fade=t=out:st=" + N(Math.Max(0, total - fd)) + ":d=" + N(fd) + ",";
             }
             f.Add(vChain + "format=yuv420p[vout]");
             string aChain = "[" + finalA + "]aresample=48000";
             if (o.Fade) {
-                double fd = Math.Min(0.6, total / 4);
-                aChain += ",afade=t=in:st=0:d=" + N(fd)
-                        + ",afade=t=out:st=" + N(Math.Max(0, total - fd)) + ":d=" + N(fd);
+                // audio fade lives on the silent cards when present;
+                // without cards only an 80ms de-click, so the first /
+                // last words of speech are never faded away (audit)
+                double fdIn = intro ? Math.Min(0.35, o.TitleDur)
+                    : Math.Min(0.08, total / 4);
+                double fdOut = outro ? Math.Min(0.35, o.OutroDur)
+                    : Math.Min(0.08, total / 4);
+                aChain += ",afade=t=in:st=0:d=" + N(fdIn)
+                        + ",afade=t=out:st=" + N(Math.Max(0, total - fdOut))
+                        + ":d=" + N(fdOut);
             }
             f.Add(aChain + "[aout]");
 
             sb.Append("-filter_complex \"").Append(string.Join(";", f.ToArray())).Append("\" ");
             sb.Append("-map \"[vout]\" -map \"[aout]\" ");
-            /* Quality: Q0 is the weak-PC default — superfast/CRF26
+            /* Quality: Q0 weak-PC default — superfast/CRF23 (audit:
+               CRF26 mosquitoed text/gradients on real footage)
                (was veryfast; audit measured 0.32-1.04x realtime on a
                far faster VM). maxrate/bufsize bound worst-case disk
                on noisy footage (unbounded CRF hit 29.5 Mbps in the
                audit); bt709 tags stop players guessing the matrix. */
             string preset = o.Quality == 0 ? "superfast"
                 : o.Quality == 2 ? "medium" : "veryfast";
-            string crf = o.Quality == 0 ? "26" : o.Quality == 2 ? "18" : "21";
-            string maxrate = o.Quality == 0 ? "6M"
-                : o.Quality == 2 ? "16M" : "10M";
-            string bufsize = o.Quality == 0 ? "12M"
-                : o.Quality == 2 ? "32M" : "20M";
+            string crf = o.Quality == 0 ? "23" : o.Quality == 2 ? "17" : "20";
+            string maxrate = o.Quality == 0 ? "8M"
+                : o.Quality == 2 ? "20M" : "12M";
+            string bufsize = o.Quality == 0 ? "16M"
+                : o.Quality == 2 ? "40M" : "24M";
             sb.Append("-c:v libx264 -preset ").Append(preset).Append(" -crf ").Append(crf)
               .Append(" -maxrate ").Append(maxrate).Append(" -bufsize ").Append(bufsize)
               .Append(" -profile:v high -r 30")
               .Append(" -color_primaries bt709 -color_trc bt709 -colorspace bt709")
               .Append(" -c:a aac -b:a ")
-              .Append(o.Quality == 0 ? "128k" : "160k")
+              .Append("160k")
               .Append(" -ar 48000 -movflags +faststart -t ").Append(N(total)).Append(' ');
             sb.Append(Q(plan.OutputPath));
             return sb.ToString();
@@ -1051,11 +1113,13 @@ namespace BanshkhaliJamaatStudio
                 if (plan.Opt.Animation) {
                     string u = Clamp01("t/0.9");
                     string build = "(0.5+0.5*" + Ease(u) + "+0.06*sin(PI*" + u + "))";
-                    string flip = "if(lt(t\\,0.9)\\,max(0.08\\,abs(cos(PI*t/0.9)))\\,1)";
+                    // no squash "flip" on cards (audit AI-tell):
+                    // a calm ease-out build only
                     parts.Add("[" + layerInput[logoKind] + ":v]format=rgba,"
+                        + "fade=t=in:st=0:d=0.4:alpha=1,"
                         + "fade=t=out:st=" + N(fadeOutSt) + ":d=0.5:alpha=1,"
                         + "scale=w='max(8\\,iw*"
-                        + build + "*" + flip + ")':h='ih*" + build + "':eval=frame["
+                        + build + ")':h='ih*" + build + "':eval=frame["
                         + outLabel + "l]");
                     parts.Add("[" + cur + "][" + outLabel + "l]overlay=x='" + cx
                         + "-overlay_w/2':y='" + cy + "-overlay_h/2':shortest=1["

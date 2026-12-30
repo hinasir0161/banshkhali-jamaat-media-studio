@@ -28,7 +28,7 @@ namespace BanshkhaliJamaatStudio
         public Image Photo;                 // may be null -> placeholder
         public double Zoom = 1.0, OffX = 0, OffY = 0;
         public Image Logo;                  // exact logo, aspect preserved
-        public int LogoPos = 0, LogoSize = 1; // video bug position/size options
+        public int LogoPos = 0, LogoSize = 0; // video bug position/size options
         // v0.7.0 video timing: speaker cues, options, preview playhead
         // (seconds on main footage timeline; -1 = static design preview)
         public List<SpeakerEntry> Speakers;
@@ -661,7 +661,7 @@ namespace BanshkhaliJamaatStudio
             float y = 84, int designW = 1080)
         {
             float maxRight = designW - 28;
-            float dd = 120f * (d.LogoSize == 0 ? 0.78f : d.LogoSize == 2 ? 1.28f : 1f);
+            float dd = 88f * (d.LogoSize == 0 ? 0.82f : d.LogoSize == 2 ? 1.3f : 1f);
             if (y < 30 + dd + 8) { // chip shares the logo's top band
                 if (d.LogoPos == 1) x = Math.Max(x, 30 + dd + 16);
                 else maxRight = Math.Min(maxRight, designW - (30 + dd + 16));
@@ -1419,7 +1419,7 @@ namespace BanshkhaliJamaatStudio
         {
             if (d.Speakers != null && d.Speakers.Count > 0) return d.Speakers;
             return new List<SpeakerEntry> { SpeakerTiming.FromLegacy(
-                d.Get("name", ""), d.Get("title", ""), "", 1, 6) };
+                d.Get("name", ""), d.Get("title", ""), "", 5.8, 6) };
         }
         static string QuoteTextOf(string type, DesignInput d)
         {
@@ -1449,19 +1449,22 @@ namespace BanshkhaliJamaatStudio
         static void SpeakerBar(string type, out float x, out float y,
             out float w, out float h)
         {
-            x = 0; h = 128;
+            // broadcast proportions (audit phase 3): inset from the
+            // edge (not a flush slab), ~104px tall, clear of panels
+            // and of platform caption zones on vertical designs
+            x = 48; h = 104;
             switch (type) {
-                case "video-wide": y = 1080 - 250; w = 1180; break;
-                case "video-wide-news": y = 548; w = 1180; break;
-                case "video-press": y = 736; w = 1180; break;
-                case "video-song": y = 880; w = 1180; break;
-                case "video-square": y = 486; w = 900; break;
-                case "video-square-news": y = 446; w = 900; break;
-                case "video-speech": y = 316; w = 900; break;
-                case "video-vertical": y = 1460; w = 900; break;
-                case "video-reels-news": y = 1640; w = 900; break;
-                case "video-portrait": y = 666; w = 900; break;
-                default: y = 880; w = 900; break; // video-intro (square)
+                case "video-wide": y = 884; w = 1040; break;
+                case "video-wide-news": y = 612; w = 1040; break;
+                case "video-press": y = 612; w = 1040; break;
+                case "video-song": y = 884; w = 1040; break;
+                case "video-square": y = 572; w = 820; break;
+                case "video-square-news": y = 532; w = 820; break;
+                case "video-speech": y = 428; w = 820; break;
+                case "video-vertical": y = 1560; w = 820; break;
+                case "video-reels-news": y = 1460; w = 820; break;
+                case "video-portrait": y = 772; w = 820; break;
+                default: y = 884; w = 820; break; // video-intro (square)
             }
         }
         /* Speaker-photo cache (C7): the cached master is NEVER drawn
@@ -1547,13 +1550,15 @@ namespace BanshkhaliJamaatStudio
             if (sp == null || (sp.Name ?? "").Trim().Length == 0) return;
             float x, y, w, h;
             SpeakerBar(type, out x, out y, out w, out h);
-            Rect(g, Color.White, x, y, w, h);
-            Rect(g, Gold, x, y, 14, h);
-            float tx = Margin;
+            Rect(g, Color.FromArgb(90, 0, 0, 0), x + 6, y + 8, w, h); // soft shadow
+            Rect(g, Color.FromArgb(246, 255, 255, 255), x, y, w, h);
+            Rect(g, Gold, x, y, 8, h);
+            Rect(g, Green, x, y + h - 4, w, 4);
+            float tx = x + 36;
             // caller-owned clone from the cache (C7) — dispose after draw
             using (var photo = SpeakerPhoto(sp.PhotoPath))
             if (photo != null) {
-                float dia = h - 24, cx = x + 14 + 16 + dia / 2, cy = y + h / 2;
+                float dia = h - 20, cx = x + 8 + 16 + dia / 2, cy = y + h / 2;
                 var state = g.Save();
                 using (var path = new GraphicsPath()) {
                     path.AddEllipse(cx - dia / 2, cy - dia / 2, dia, dia);
@@ -1569,24 +1574,12 @@ namespace BanshkhaliJamaatStudio
             }
             string line2 = (sp.Title ?? "").Trim().Length > 0
                 ? sp.Title.Trim() + "  ·  " + d.OrgName : d.OrgName;
-            DrawBlockL(g, tx, y + 18, y + h - 6, new List<Txt> {
-                new Txt(sp.Name.Trim(), "xbold", 50, Ink, w - tx - 32,
-                    maxLines: 1, min: 32),
-                new Txt(line2, "med", 29, Grey, w - tx - 32,
-                    gap: 8, maxLines: 1, min: 21),
+            DrawBlockL(g, tx, y + 14, y + h - 8, new List<Txt> {
+                new Txt(sp.Name.Trim(), "xbold", 44, Ink, x + w - tx - 28,
+                    maxLines: 1, min: 30),
+                new Txt(line2, "med", 26, Grey, x + w - tx - 28,
+                    gap: 6, maxLines: 1, min: 20),
             }, warn: d);
-            if (type == "video-wide") {
-                // org/page meta bar under the lower third (same window)
-                Rect(g, Green2, 0, 1080 - 56, 1920, 56);
-                TextL(g, Margin, 1080 - 44, d.OrgName, "semi", 26,
-                    Color.FromArgb(215, 226, 217), 1020, 1.2f, 19, 1);
-                var fp = Fonts.Get("reg", 25);
-                string page = TextFit.Ellipsize(d.FooterPage,
-                    t => Measure(g, t, fp), 730);
-                using (var b = new SolidBrush(Color.FromArgb(190, 205, 194)))
-                    g.DrawString(page, fp, b, 1920 - Margin - Measure(g, page, fp),
-                        1080 - 44, StringFormat.GenericTypographic);
-            }
         }
         static void DrawSpeakersPreview(Graphics g, string type,
             DesignInput d, string kind)
@@ -1610,9 +1603,9 @@ namespace BanshkhaliJamaatStudio
                 DrawSpeaker(g, type, d, speakers[0]);
         }
 
-        static void LogoBug(Graphics g, DesignInput d, int w, int dia = 140)
+        static void LogoBug(Graphics g, DesignInput d, int w, int dia = 88)
         {
-            float scale = d.LogoSize == 0 ? 0.78f : d.LogoSize == 2 ? 1.28f : 1f;
+            float scale = d.LogoSize == 0 ? 0.82f : d.LogoSize == 2 ? 1.3f : 1f;
             float dd = dia * scale;
             float cx = d.LogoPos == 1 ? 30 + dd / 2 : w - 30 - dd / 2;
             DrawLogo(g, d.Logo, cx, 30 + dd / 2, dd, ring: Gold);
@@ -1625,8 +1618,9 @@ namespace BanshkhaliJamaatStudio
         }
         static Bitmap TickerBitmap(DesignInput d, int height, float fontSize)
         {
-            string text = d.Get("ticker", "") + "   ।   " + d.OrgName
-                        + "   ।   " + d.FooterPage + "   ।   ";
+            string body = d.Get("ticker", "").Trim();
+            if (body.Length == 0) body = d.OrgName;
+            string text = body + "   ।   "; // no org/page repetition loop
             using (var tmp = new Bitmap(8, 8))
             using (var g = G(tmp)) {
                 var f = Fonts.Get("semi", fontSize);
@@ -1651,8 +1645,8 @@ namespace BanshkhaliJamaatStudio
                 switch (type) {
                     case "video-square": {
                         if (VisibleKind(type, d, kind, "panel")) {
-                            Rect(g, Green2, 0, 640, W, H - 640);
-                            float y = Kicker(g, Margin, 662, d.Get("kicker", "বক্তব্য"), Gold, warn: d);
+                            Rect(g, Green2, 0, 700, W, H - 700);
+                            float y = Kicker(g, Margin, 724, d.Get("kicker", "বক্তব্য"), Gold, warn: d);
                             string q = (d.Get("quote1", "") + " " + d.Get("quote2", "")).Trim();
                             DrawBlockL(g, Margin, y + 2, H - 96, new List<Txt> {
                                 new Txt(q, "xbold", 52, Color.White, 952, maxLines: 3, min: 34),
@@ -1664,8 +1658,8 @@ namespace BanshkhaliJamaatStudio
                     }
                     case "video-vertical": {
                         if (VisibleKind(type, d, kind, "header")) {
-                            Rect(g, Green2, 0, 0, W, 454);
-                            DrawBlockL(g, Margin, 196, 440, new List<Txt> {
+                            Rect(g, Green2, 0, 0, W, 360);
+                            DrawBlockL(g, Margin, 120, 344, new List<Txt> {
                                 new Txt(d.Get("headline", "ভিডিওর শিরোনাম এখানে বসবে"),
                                     "xbold", 60, Color.White, 952, maxLines: 2, min: 38),
                                 new Txt(d.Get("headline2", ""), "xbold", 60, Gold,
@@ -1673,8 +1667,8 @@ namespace BanshkhaliJamaatStudio
                             }, warn: d);
                         }
                         if (VisibleKind(type, d, kind, "footer")) {
-                            Rect(g, Green2, 0, 1620, W, H - 1620);
-                            float y = Kicker(g, Margin, 1648, d.Get("kicker", "বক্তব্য"), Gold, warn: d);
+                            Rect(g, Green2, 0, 1720, W, H - 1720);
+                            float y = Kicker(g, Margin, 1748, d.Get("kicker", "বক্তব্য"), Gold, warn: d);
                             DrawBlockL(g, Margin, y + 2, H - 96, new List<Txt> {
                                 new Txt(d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে”"),
                                     "xbold", 48, Color.White, 952, maxLines: 2, min: 32),
@@ -1704,6 +1698,7 @@ namespace BanshkhaliJamaatStudio
                         if (VisibleKind(type, d, kind, "tickerbar")) {
                             Rect(g, Color.FromArgb(8, 8, 8), 0, H - 64, W, 64);
                             Rect(g, Green, 0, H - 64, 300, 64);
+                            Rect(g, Gold, 300, H - 64, 4, 64);
                             TextL(g, 40, H - 50, d.Get("place", "বাঁশখালী"), "bold", 30,
                                 Color.White, 240, 1.2f, 21, 1, warn: d);
                             if (kind == null)
@@ -1715,8 +1710,8 @@ namespace BanshkhaliJamaatStudio
                     }
                     case "video-square-news": {
                         if (VisibleKind(type, d, kind, "panel")) {
-                            Rect(g, Green2, 0, 600, W, H - 600);
-                            float y = Kicker(g, Margin, 632, d.Get("kicker", "সংবাদ"), Gold, warn: d);
+                            Rect(g, Green2, 0, 660, W, H - 660);
+                            float y = Kicker(g, Margin, 692, d.Get("kicker", "সংবাদ"), Gold, warn: d);
                             DrawBlockL(g, Margin, y + 4, H - 96, new List<Txt> {
                                 new Txt(d.Get("h1", "সড়ক নির্মাণকাজ পরিদর্শন"), "xbold",
                                     58, Color.White, 952, maxLines: 2, min: 38),
@@ -1730,9 +1725,9 @@ namespace BanshkhaliJamaatStudio
                     }
                     case "video-reels-news": {
                         if (VisibleKind(type, d, kind, "header")) {
-                            Rect(g, Green2, 0, 0, W, 468);
+                            Rect(g, Green2, 0, 0, W, 428);
                             float y = Kicker(g, Margin, 56, d.Get("kicker", "সংবাদ"), Gold, 30, warn: d);
-                            DrawBlockL(g, Margin, y + 8, 452, new List<Txt> {
+                            DrawBlockL(g, Margin, y + 8, 414, new List<Txt> {
                                 new Txt(d.Get("h1", "সড়ক নির্মাণকাজ"), "xbold", 68,
                                     Color.White, 952, maxLines: 1, min: 42),
                                 new Txt(d.Get("h2", "পরিদর্শন করলেন"), "xbold", 68,
@@ -1741,17 +1736,17 @@ namespace BanshkhaliJamaatStudio
                                     Color.White, 952, gap: 2, maxLines: 1, min: 42),
                             }, warn: d);
                         }
-                        if (VisibleKind(type, d, kind, "chip")) DateChip(g, d, Red, 28, 500, W);
+                        if (VisibleKind(type, d, kind, "chip")) DateChip(g, d, Red, 28, 456, W);
                         break;
                     }
                     case "video-speech": {
                         if (VisibleKind(type, d, kind, "panel")) {
-                            Rect(g, Green, 0, 470, W, H - 470);
+                            Rect(g, Green, 0, 556, W, H - 556);
                             using (var pen = new Pen(Color.FromArgb(46, 96, 72), 2))
-                                g.DrawRectangle(pen, 28, 498, W - 56, H - 498 - 28);
-                            TextL(g, Margin, 500, "“", "serifblack", 150,
+                                g.DrawRectangle(pen, 28, 584, W - 56, H - 584 - 28);
+                            TextL(g, Margin, 586, "“", "serifblack", 120,
                                 Color.FromArgb(24, 84, 58), 200, 1.0f, 100, 1);
-                            float y = Kicker(g, Margin, 640, d.Get("kicker", "বক্তব্য"), Gold, warn: d);
+                            float y = Kicker(g, Margin, 706, d.Get("kicker", "বক্তব্য"), Gold, warn: d);
                             string q = (d.Get("quote1", "") + " " + d.Get("quote2", "")
                                 + " " + d.Get("quote3", "")).Trim();
                             DrawBlockL(g, Margin, y + 6, H - 96, new List<Txt> {
@@ -1764,73 +1759,56 @@ namespace BanshkhaliJamaatStudio
                         break;
                     }
                     case "video-press": {
-                        if (VisibleKind(type, d, kind, "backdrop")) {
-                            Rect(g, Green, 0, 0, W, 430);
-                            bool backdropLogos = d.LogoOn && OptOf(d).LogoOn;
-                            /* Geometry (audit critical): the old grid
-                               x=150+c*390 put column 5's text at
-                               1770+260=2030, off the 1920 canvas and
-                               under the logo bug. New grid fits inside
-                               1920 and clears the bug at every size/
-                               side (bug dia 110, large 141: spans
-                               x<=171 left or x>=1749 right, y 30..171):
-                               centres 220..1480 step 315, logo spans
-                               centre+-42 (first >=178, last <=1522),
-                               text centre+52..+252 (last <=1732<1749,
-                               21px clear of the next logo at +273). */
-                            for (int r = 0; r < 2; r++)
-                                for (int c = 0; c < 5; c++) {
-                                    float x = 220 + c * 315, y = 108 + r * 205;
-                                    if (backdropLogos)
-                                        DrawLogo(g, d.Logo, x, y, 84, ring: Gold);
-                                    var fit = ComputeFit(g,
-                                        d.Get("kicker", "প্রেস ব্রিফিং"), "semi", 38,
-                                        28, 200, 1, 1.15f);
-                                    if (fit.Lines.Count > 0)
-                                        using (var br = new SolidBrush(SubLight))
-                                            g.DrawString(fit.Lines[0],
-                                                Fonts.Get("semi", fit.Size), br, x + 52,
-                                                y - 24, StringFormat.GenericTypographic);
-                                }
-                        }
+                        // rebuilt: full-frame footage (no fake backdrop),
+                        // broadcast lower strap; ticker optional below it
                         if (VisibleKind(type, d, kind, "panel")) {
-                            Rect(g, Green2, 0, H - 190, W, 104);
-                            Rect(g, Gold, 0, H - 190, 14, 104);
-                            string head = d.Get("headline", "বক্তব্যের মূল কথা এখানে বসবে");
-                            float y = Kicker(g, Margin, H - 182, d.Get("kicker", "প্রেস ব্রিফিং"), Gold, 26, warn: d);
-                            var fit = ComputeFit(g, head, "xbold", 50, 32, W - 2 * Margin, 1, 1.2f);
-                            if (fit.Truncated) WarnTruncated(d);
-                            if (fit.Lines.Count > 0)
-                                using (var br = new SolidBrush(Color.White))
-                                    g.DrawString(fit.Lines[0], Fonts.Get("xbold", fit.Size),
-                                        br, Margin, y + 2, StringFormat.GenericTypographic);
+                            using (var grad = new LinearGradientBrush(
+                                new PointF(0, H - 420), new PointF(0, H - 86),
+                                Color.FromArgb(0, 5, 26, 18), Color.FromArgb(232, 5, 26, 18)))
+                                g.FillRectangle(grad, 0, H - 420, W, 334);
+                            Rect(g, Gold, Margin, H - 318, 8, 150);
+                            float y = Kicker(g, Margin + 28, H - 318,
+                                d.Get("kicker", "প্রেস ব্রিফিং"), Gold, 28, warn: d);
+                            DrawBlockL(g, Margin + 28, y + 2, H - 110, new List<Txt> {
+                                new Txt(d.Get("headline", "বক্তব্যের মূল কথা এখানে বসবে"),
+                                    "xbold", 58, Color.White, 1640, maxLines: 2, min: 38),
+                            }, warn: d);
                         }
                         if (VisibleKind(type, d, kind, "tickerbar")) {
                             Rect(g, Color.FromArgb(8, 8, 8), 0, H - 86, W, 86);
                             Rect(g, Green, 0, H - 86, 300, 86);
+                            Rect(g, Gold, 300, H - 86, 4, 86);
                             TextL(g, 40, H - 62, "সর্বশেষ", "bold", 32, Color.White,
                                 240, 1.2f, 22, 1);
                             if (kind == null)
                                 TextL(g, 330, H - 62, d.Get("ticker", ""), "semi", 32,
                                     Color.White, W - 380, 1.2f, 22, 1, warn: d);
                         }
+                        if (VisibleKind(type, d, kind, "chip")) DateChip(g, d, Red, 36, 36, W);
                         break;
                     }
                     case "video-song": {
-                        if (VisibleKind(type, d, kind, "shade"))
-                            Rect(g, Color.FromArgb(105, 5, 26, 18), 0, 0, W, H);
-                        if (VisibleKind(type, d, kind, "titletext")) {
-                            float y = Kicker(g, Margin, 300, d.Get("kicker", "ইসলামী সংগীত"),
-                                Gold, 32, warn: d);
-                            DrawBlockL(g, Margin, y + 14, 920, new List<Txt> {
-                                new Txt(d.Get("headline", "সংগীতের শিরোনাম"), "serifblack",
-                                    112, Color.White, 1700, maxLines: 2, min: 62),
-                                new Txt(d.Get("headline2", "এখানে বসবে"), "serifblack",
-                                    112, Gold, 1700, gap: 4, maxLines: 2, min: 62),
-                                new Txt(d.OrgName, "reg", 40, Color.White,
-                                    1600, gap: 48, maxLines: 1, min: 27),
-                            }, warn: d);
+                        if (VisibleKind(type, d, kind, "shade")) {
+                            // lower gradient only — picture does not
+                            // visibly brighten when the title leaves
+                            using (var grad = new LinearGradientBrush(
+                                new PointF(0, 420), new PointF(0, H),
+                                Color.FromArgb(0, 5, 26, 18), Color.FromArgb(215, 5, 26, 18)))
+                                g.FillRectangle(grad, 0, 420, W, H - 420);
                         }
+                        if (VisibleKind(type, d, kind, "titletext")) {
+                            float cx = W / 2f;
+                            float y = TextC(g, cx, 560, d.Get("kicker", "ইসলামী সংগীত"),
+                                "semi", 34, Gold, 1200, 1.2f, 24, 1, warn: d);
+                            Rect(g, Gold, cx - 50, y + 18, 100, 3);
+                            y = TextC(g, cx, y + 44, d.Get("headline", "সংগীতের শিরোনাম"),
+                                "serifblack", 104, Color.White, 1700, 1.2f, 58, 2, warn: d);
+                            y = TextC(g, cx, y + 6, d.Get("headline2", "এখানে বসবে"),
+                                "serifblack", 104, Gold, 1700, 1.2f, 58, 2, warn: d);
+                            TextC(g, cx, y + 36, d.OrgName, "reg", 38,
+                                SubLight, 1600, 1.3f, 26, 1);
+                        }
+                        if (VisibleKind(type, d, kind, "chip")) DateChip(g, d, Red, 36, 36, W);
                         break;
                     }
                     case "video-intro": {
@@ -1839,8 +1817,8 @@ namespace BanshkhaliJamaatStudio
                     }
                     case "video-portrait": {
                         if (VisibleKind(type, d, kind, "panel")) {
-                            Rect(g, Green2, 0, 820, W, H - 820);
-                            float y = Kicker(g, Margin, 852, d.Get("kicker", "সংবাদ"), Gold, warn: d);
+                            Rect(g, Green2, 0, 900, W, H - 900);
+                            float y = Kicker(g, Margin, 932, d.Get("kicker", "সংবাদ"), Gold, warn: d);
                             DrawBlockL(g, Margin, y + 4, H - 96, new List<Txt> {
                                 new Txt(d.Get("headline", "হেডলাইন / বক্তব্যের"), "xbold",
                                     58, Color.White, 952, maxLines: 2, min: 38),
@@ -1857,9 +1835,7 @@ namespace BanshkhaliJamaatStudio
                 DrawSpeakersPreview(g, type, d, kind);
                 // logo bug: whole video (vertical keeps its header spot)
                 if (VisibleKind(type, d, kind, "logo")) {
-                    LogoBug(g, d, W,
-                        type == "video-reels-news" || type == "video-speech"
-                        || type == "video-press" ? 110 : 120);
+                    LogoBug(g, d, W, 88); // ~8% of 1080 height at medium, ~6.7% default small
                 }
             }
             return bmp;
@@ -1878,7 +1854,7 @@ namespace BanshkhaliJamaatStudio
                 float cx = W / 2f;
                 if (W >= 1600) {
                     if (!outro) {
-                        float y = TextC(g, cx, 548, Orgs.MainLine[d.Org], "serifblack", 92,
+                        float y = TextC(g, cx, 500, Orgs.MainLine[d.Org], "serifblack", 92,
                             Color.White, 1700, 1.25f, 56, 1);
                         y = TextC(g, cx, y + 10, Orgs.Branch[d.Org], "serifblack", 74,
                             Gold, 1700, 1.25f, 48, 1);
@@ -1886,7 +1862,7 @@ namespace BanshkhaliJamaatStudio
                         TextC(g, cx, y + 58, d.Get("programme", d.Get("headline", "কর্মসূচির নাম এখানে বসবে")),
                             "semi", 46, SubLight, 1600, 1.3f, 30, 2, warn: d);
                     } else {
-                        float y = TextC(g, cx, 566, d.Get("outro", "ধন্যবাদ"), "serifblack", 92,
+                        float y = TextC(g, cx, 518, d.Get("outro", "ধন্যবাদ"), "serifblack", 92,
                             Color.White, 1500, 1.25f, 56, 1, warn: d);
                         y = TextC(g, cx, y + 24, d.OrgName, "semi", 46, Gold,
                             1600, 1.3f, 31, 1);
@@ -1895,7 +1871,7 @@ namespace BanshkhaliJamaatStudio
                     }
                 } else {
                     if (!outro) {
-                        float y = TextC(g, cx, 714, Orgs.MainLine[d.Org], "serifblack", 64,
+                        float y = TextC(g, cx, 630, Orgs.MainLine[d.Org], "serifblack", 64,
                             Color.White, 980, 1.25f, 42, 1);
                         y = TextC(g, cx, y + 8, Orgs.Branch[d.Org], "serifblack", 56,
                             Gold, 980, 1.25f, 38, 1);
@@ -1903,7 +1879,7 @@ namespace BanshkhaliJamaatStudio
                         TextC(g, cx, y + 44, d.Get("programme", d.Get("headline", "কর্মসূচির নাম এখানে বসবে")),
                             "semi", 38, SubLight, 940, 1.3f, 26, 2, warn: d);
                     } else {
-                        float y = TextC(g, cx, 714, d.Get("outro", "ধন্যবাদ"), "serifblack", 72,
+                        float y = TextC(g, cx, 630, d.Get("outro", "ধন্যবাদ"), "serifblack", 72,
                             Color.White, 940, 1.25f, 44, 1, warn: d);
                         y = TextC(g, cx, y + 20, d.OrgName, "semi", 40, Gold,
                             980, 1.3f, 27, 1);
@@ -1919,8 +1895,8 @@ namespace BanshkhaliJamaatStudio
             var spec = VideoDesigns.Spec(type);
             var bmp = Canvas(spec.W, spec.H, Color.Transparent);
             using (var g = G(bmp)) {
-                if (spec.W >= 1600) DrawLogo(g, d.Logo, spec.W / 2f, 330, 360, ring: Gold);
-                else DrawLogo(g, d.Logo, spec.W / 2f, 450, 420, ring: Gold);
+                if (spec.W >= 1600) DrawLogo(g, d.Logo, spec.W / 2f, 300, 280, ring: Gold);
+                else DrawLogo(g, d.Logo, spec.W / 2f, 400, 320, ring: Gold);
             }
             return bmp;
         }
@@ -1977,7 +1953,7 @@ namespace BanshkhaliJamaatStudio
                     int stripH = type == "video-press" ? 86 : 64;
                     var tb = TickerBitmap(d, stripH, 36);
                     result.Add(new VideoLayerBitmap { Kind = kind, Image = tb,
-                        X = 300, Y = spec.H - stripH, Start = st, End = en });
+                        X = 304, Y = spec.H - stripH, Start = st, End = en });
                     continue;
                 }
                 using (var full = VideoFrame(type, d, kind)) {
