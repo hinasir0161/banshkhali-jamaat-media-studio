@@ -20,6 +20,8 @@ namespace BanshkhaliJamaatStudio
             };
             foreach (var kv in _boxes) d.F[kv.Key] = kv.Value.Text;
             foreach (var kv in _titleCombos) d.F[kv.Key] = kv.Value.Text;
+            foreach (var kv in _datePickers) d.F[kv.Key] = BengaliDate.ToIso(kv.Value.Value);
+            if (_titleTouched) d.F["__titleTouched"] = "1";
             return d;
         }
 
@@ -40,7 +42,16 @@ namespace BanshkhaliJamaatStudio
                 _keptFields.Clear();
                 foreach (var kv in _boxes) _keptFields[kv.Key] = kv.Value.Text;
                 foreach (var kv in _titleCombos) _keptFields[kv.Key] = kv.Value.Text;
+                foreach (var kv in _datePickers)
+                    _keptFields[kv.Key] = BengaliDate.ToIso(kv.Value.Value);
+                if (_titleTouched) _keptFields["__titleTouched"] = "1";
             }
+            // old projects: free-text chip becomes place text (preserved)
+            string oldChip;
+            if (_keptFields.TryGetValue("chip", out oldChip)
+                && !_keptFields.ContainsKey("place") && oldChip.Trim().Length > 0)
+                _keptFields["place"] = oldChip;
+            _titleTouched = _keptFields.ContainsKey("__titleTouched");
             ClearContent();
             _type = type;
             Heading(type.Name + " — " + Orgs.Branch[_org], 14);
@@ -67,36 +78,96 @@ namespace BanshkhaliJamaatStudio
                     ForeColor = Renderer.Green2, Font = new Font("Segoe UI", 10f, FontStyle.Bold)
                 };
                 _content.Controls.Add(lab); y += 22;
-                if (f.IsTitle) {
+                if (f.IsDate) {
+                    var picker = new DateTimePicker {
+                        Location = new Point(24, y), Width = 300,
+                        Format = DateTimePickerFormat.Custom,
+                        CustomFormat = "dddd, dd MMMM yyyy",
+                        Value = DateTime.Today // default: today, changeable via calendar
+                    };
+                    string keptDate; DateTime parsed;
+                    if (_keptFields.TryGetValue(f.Key, out keptDate)
+                        && BengaliDate.TryParseIso(keptDate, out parsed))
+                        picker.Value = parsed;
+                    var preview = new Label {
+                        Location = new Point(24, y + 30), Width = 300, Height = 20,
+                        ForeColor = Renderer.Green,
+                        Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                        Text = BengaliDate.Format(picker.Value)
+                    };
+                    picker.ValueChanged += (s2, e) => {
+                        preview.Text = BengaliDate.Format(picker.Value);
+                        RefreshPreview();
+                    };
+                    _datePickers[f.Key] = picker;
+                    _content.Controls.Add(picker);
+                    _content.Controls.Add(preview);
+                    y += 54;
+                } else if (f.IsTitle) {
                     var combo = new ComboBox {
                         Location = new Point(24, y), Width = 300,
-                        DropDownStyle = ComboBoxStyle.DropDown
+                        DropDownStyle = ComboBoxStyle.DropDown,
+                        MaxLength = f.MaxLen > 0 ? f.MaxLen : 60
                     };
                     foreach (var entry in _titles.ForOrg(_org)) combo.Items.Add(entry.Title);
                     string kept;
                     combo.Text = _keptFields.TryGetValue(f.Key, out kept) ? kept
                         : (_titles.ForOrg(_org).Count > 0 ? _titles.ForOrg(_org)[0].Title : "");
-                    combo.TextChanged += (s, e) => RefreshPreview();
-                    combo.SelectedIndexChanged += (s, e) => {
+                    combo.TextChanged += (s2, e) => RefreshPreview();
+                    combo.SelectedIndexChanged += (s2, e) => {
+                        _titleTouched = true;
                         ApplyTitleEntry(combo.Text);
                         RefreshPreview();
                     };
                     _titleCombos[f.Key] = combo;
                     _content.Controls.Add(combo);
-                    y += 36;
+                    y += 32;
                 } else {
                     var box = new TextBox {
                         Location = new Point(24, y), Width = 300,
                         Multiline = f.Multiline, Height = f.Multiline ? 64 : 28,
-                        Font = new Font("Segoe UI", 11f)
+                        Font = new Font("Segoe UI", 11f),
+                        MaxLength = f.MaxLen > 0 ? f.MaxLen : 0,
+                        ScrollBars = f.Multiline ? ScrollBars.Vertical : ScrollBars.None
                     };
                     string kept;
-                    box.Text = _keptFields.TryGetValue(f.Key, out kept) ? kept : (f.Default ?? "");
-                    box.TextChanged += (s, e) => RefreshPreview();
+                    string initial = _keptFields.TryGetValue(f.Key, out kept) ? kept : (f.Default ?? "");
+                    if (f.MaxLen > 0 && initial.Length > f.MaxLen)
+                        initial = initial.Substring(0, f.MaxLen);
+                    box.Text = initial;
                     _boxes[f.Key] = box;
                     _content.Controls.Add(box);
-                    y += (f.Multiline ? 64 : 28) + 10;
+                    int boxH = f.Multiline ? 64 : 28;
+                    if (f.MaxLen > 0) {
+                        var counter = new Label {
+                            Location = new Point(24, y + boxH + 1), Width = 300, Height = 16,
+                            ForeColor = Color.Gray, Font = new Font("Segoe UI", 8.5f),
+                            TextAlign = ContentAlignment.MiddleRight
+                        };
+                        Action updateCounter = () => {
+                            counter.Text = BengaliDate.Digits(box.Text.Length.ToString())
+                                + "/" + BengaliDate.Digits(f.MaxLen.ToString()) + " অক্ষর";
+                            counter.ForeColor = box.Text.Length >= f.MaxLen
+                                ? Color.Firebrick : Color.Gray;
+                        };
+                        updateCounter();
+                        box.TextChanged += (s2, e) => { updateCounter(); RefreshPreview(); };
+                        _content.Controls.Add(counter);
+                        y += boxH + 18;
+                    } else {
+                        box.TextChanged += (s2, e) => RefreshPreview();
+                        y += boxH + 6;
+                    }
                 }
+                if (f.Hint != null && f.Hint.Length > 0) {
+                    var hint = new Label {
+                        Text = f.Hint, Location = new Point(24, y), Width = 300, Height = 28,
+                        ForeColor = Color.FromArgb(110, 110, 110),
+                        Font = new Font("Segoe UI", 8.5f)
+                    };
+                    _content.Controls.Add(hint);
+                    y += 30;
+                } else y += 4;
             }
 
             if (type.HasPhoto) {
@@ -227,8 +298,16 @@ namespace BanshkhaliJamaatStudio
             return f;
         }
 
+        bool ConfirmNoPhoto()
+        {
+            if (_type == null || !_type.HasPhoto || _photo != null) return true;
+            return MessageBox.Show(
+                "এই ডিজাইনে এখনো ছবি বসানো হয়নি, placeholder দেখাবে। তবুও সেভ করবেন?",
+                "ছবি নেই", MessageBoxButtons.YesNo) == DialogResult.Yes;
+        }
         void ExportImage(string ext)
         {
+            if (!ConfirmNoPhoto()) return;
             using (var dlg = new SaveFileDialog {
                 Filter = ext == ".png" ? "PNG ছবি|*.png" : "JPG ছবি|*.jpg",
                 InitialDirectory = SaveFolder(),
@@ -269,6 +348,9 @@ namespace BanshkhaliJamaatStudio
                 };
                 foreach (var kv in _boxes) p.Fields[kv.Key] = kv.Value.Text;
                 foreach (var kv in _titleCombos) p.Fields[kv.Key] = kv.Value.Text;
+                foreach (var kv in _datePickers)
+                    p.Fields[kv.Key] = BengaliDate.ToIso(kv.Value.Value);
+                if (_titleTouched) p.Fields["__titleTouched"] = "1";
                 double ts, te;
                 if (_trimStart != null && double.TryParse(_trimStart.Text, out ts)) p.TrimStart = ts;
                 if (_trimEnd != null && double.TryParse(_trimEnd.Text, out te)) p.TrimEnd = te;

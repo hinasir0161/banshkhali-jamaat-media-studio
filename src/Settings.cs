@@ -29,7 +29,8 @@ namespace BanshkhaliJamaatStudio
                     Location = new Point(24, y), Width = 300
                 });
                 var pageBox = new TextBox {
-                    Location = new Point(330, y), Width = 360, Text = PageName(org)
+                    Location = new Point(330, y), Width = 360, Text = PageName(org),
+                    MaxLength = 45
                 };
                 boxes["PageName" + org] = pageBox;
                 _content.Controls.Add(pageBox); y += 34;
@@ -117,8 +118,8 @@ namespace BanshkhaliJamaatStudio
             var list = new ListBox { Location = new Point(24, y), Width = 300, Height = 220 };
             foreach (var entry in _titles.ForOrg(_org)) list.Items.Add(entry.Title);
             _content.Controls.Add(list);
-            var titleBox = new TextBox { Location = new Point(340, y), Width = 300 };
-            var nameBox = new TextBox { Location = new Point(340, y + 40), Width = 300 };
+            var titleBox = new TextBox { Location = new Point(340, y), Width = 300, MaxLength = 60 };
+            var nameBox = new TextBox { Location = new Point(340, y + 40), Width = 300, MaxLength = 40 };
             var photoLabel = new Label {
                 Location = new Point(340, y + 80), Width = 300, ForeColor = Color.Gray,
                 Text = "ছবি: নেই"

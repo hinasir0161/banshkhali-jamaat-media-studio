@@ -42,3 +42,19 @@ User test steps:
       frame visually checked
 - [ ] Windows UI/GDI+ Bengali + pixel match vs samples — user PC test gate
       (no libgdiplus here, C# renderer cannot run headlessly on Linux)
+
+## v0.3.0 (2026-12-30) — professional finishing (audit + date picker)
+- [x] Build 0 warnings/errors; exe PE32 x86; ffmpeg.exe PE32 x86
+- [x] Harness 68/68 PASS (all v0.2.0 checks + Bengali date format/ISO/
+      legacy passthrough, TextFit choose-size/ellipsize, field limits
+      34/40/40/22/1200 + hints on every field, 26 date-picker fields,
+      old chip project loads, project date roundtrip)
+- [x] Stress-after mirror of new rules, same 12 audit cases:
+      41/41 bounds checks PASS (chip right <=900 logo-safe, every panel
+      block above footer, committee name/pill no collision at 12 rows,
+      invitation rows inside canvas); sheet visually checked
+      (files/audit-stress-after-sheet.jpg)
+- [x] Real FFmpeg export via app filtergraph: 1080x1080 H.264+AAC 4.0s,
+      frame visually checked (tests/output-v030/)
+- [ ] Windows UI (date picker, counters/hints) + GDI+ Bengali rendering
+      final proof — user PC test gate (no libgdiplus on Linux)

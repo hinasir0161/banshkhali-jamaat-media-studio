@@ -121,9 +121,9 @@ class Harness
 
         // update manifest + version compare
         var m = UpdateCore.ParseManifest(
-            "{\"version\":\"0.2.0\",\"zipUrl\":\"https://example.com/x.zip\",\"sha256\":\"abc\",\"notes\":\"নতুন\"}");
-        Check("manifest parse", m.version == "0.2.0" && m.notes == "নতুন");
-        Check("version compare newer", UpdateCore.CompareVersions("0.2.0", "0.1.0") > 0);
+            "{\"version\":\"0.3.0\",\"zipUrl\":\"https://example.com/x.zip\",\"sha256\":\"abc\",\"notes\":\"নতুন\"}");
+        Check("manifest parse", m.version == "0.3.0" && m.notes == "নতুন");
+        Check("version compare newer", UpdateCore.CompareVersions("0.3.0", "0.2.0") > 0);
         Check("version compare same", UpdateCore.CompareVersions("0.1.0", "0.1.0") == 0);
         Check("manifest url real repo", AppInfo.DefaultManifestUrl ==
             "https://raw.githubusercontent.com/hinasir0161/banshkhali-jamaat-media-studio/main/update.json");
@@ -152,7 +152,7 @@ class Harness
 
 
         // v0.2.0 catalog: 30 square designs + landscape thumb/title + video + notice
-        Check("version 0.2.0", AppInfo.Version == "0.2.0");
+        Check("version 0.3.0", AppInfo.Version == "0.3.0");
         Check("catalog total 35", Catalog.Types.Length == 35);
         int news=0, prog=0, card=0, thumb=0, video=0, notice=0;
         var ids = new HashSet<string>();
@@ -182,6 +182,75 @@ class Harness
         bool titleDropdown=false;
         foreach (var fd in Catalog.ById("news").Fields) if (fd.IsTitle) titleDropdown=true;
         Check("news has পদবি dropdown field", titleDropdown);
+
+
+        // v0.3.0 Bengali date picker formatting
+        var wed = new DateTime(2026, 12, 30);
+        Check("bengali date format", BengaliDate.Format(wed) == "বুধবার, ৩০ ডিসেম্বর ২০২৬");
+        Check("bengali digits", BengaliDate.Digits("2027") == "২০২৭");
+        Check("iso roundtrip", BengaliDate.ToIso(wed) == "2026-12-30"
+            && BengaliDate.Display("2026-12-30") == "বুধবার, ৩০ ডিসেম্বর ২০২৬");
+        Check("legacy date text passes through",
+            BengaliDate.Display("তারিখ এখানে বসবে") == "তারিখ এখানে বসবে");
+        Check("empty date empty", BengaliDate.Display("") == "");
+        Check("friday format", BengaliDate.Format(new DateTime(2027, 1, 1))
+            == "শুক্রবার, ১ জানুয়ারি ২০২৭");
+
+        // v0.3.0 auto-fit helpers
+        Check("fit choose size shrinks",
+            TextFit.ChooseSize(sz => sz > 40 ? 3 : 2, 66, 36, 2) == 40);
+        Check("fit choose size min floor",
+            TextFit.ChooseSize(sz => 5, 66, 36, 2) == 36);
+        Check("fit choose size keeps start",
+            TextFit.ChooseSize(sz => 1, 66, 36, 2) == 66);
+        string ell = TextFit.Ellipsize("abcdefghij", t => t.Length * 10, 55);
+        Check("ellipsize fits", ell.Length * 10 <= 55 && ell.EndsWith("…"));
+        Check("ellipsize short unchanged",
+            TextFit.Ellipsize("abc", t => t.Length * 10, 55) == "abc");
+
+        // v0.3.0 field limits, hints, date fields
+        bool allMeta = true; int dateFields = 0;
+        foreach (var t in Catalog.Types) foreach (var fd in t.Fields) {
+            if (fd.IsDate) { dateFields++; if (fd.Key != "date") allMeta = false; }
+            else if (!fd.IsTitle && fd.MaxLen <= 0) allMeta = false;
+            if (fd.Hint == null || fd.Hint.Length == 0) allMeta = false;
+        }
+        Check("all fields have limit+hint or date", allMeta);
+        Check("date picker fields present (news20+cards3+video2+notice)",
+            dateFields == 26);
+        int hLimit = 0, nameLimit = 0, chipLimit = 0, bodyLimit = 0, thumbLimit = 0;
+        foreach (var fd in Catalog.ById("news").Fields) {
+            if (fd.Key == "h1") hLimit = fd.MaxLen;
+            if (fd.Key == "name") nameLimit = fd.MaxLen;
+        }
+        foreach (var fd in Catalog.ById("thumbnail-square").Fields) {
+            if (fd.Key == "chip") chipLimit = fd.MaxLen;
+            if (fd.Key == "t1") thumbLimit = fd.MaxLen;
+        }
+        foreach (var fd in Catalog.ById("notice").Fields)
+            if (fd.Key == "body1") bodyLimit = fd.MaxLen;
+        Check("audit limits 34/40/40/22/1200", hLimit == 34 && nameLimit == 40
+            && chipLimit == 40 && thumbLimit == 22 && bodyLimit == 1200);
+        bool newsDatePlace = false;
+        foreach (var fd in Catalog.ById("news").Fields)
+            if (fd.Key == "place") newsDatePlace = true;
+        Check("news has separate place field", newsDatePlace);
+        // old project with chip field still loads (fields dict preserved)
+        var oldProj = new ProjectData { Type = "news" };
+        oldProj.Fields["chip"] = "বাঁশখালী, ৫ ডিসেম্বর ২০২৬";
+        string oldPath = Path.Combine(dir, "old.bjstudio");
+        JsonStore.Save(oldPath, oldProj);
+        var oldLoaded = JsonStore.Load<ProjectData>(oldPath);
+        Check("old chip project loads", oldLoaded != null
+            && oldLoaded.Fields["chip"].Contains("বাঁশখালী"));
+        // date in project roundtrip
+        var dateProj = new ProjectData { Type = "news" };
+        dateProj.Fields["date"] = "2027-01-02";
+        string datePath = Path.Combine(dir, "date.bjstudio");
+        JsonStore.Save(datePath, dateProj);
+        var dateLoaded = JsonStore.Load<ProjectData>(datePath);
+        Check("project date preserved", dateLoaded.Fields["date"] == "2027-01-02"
+            && BengaliDate.Display(dateLoaded.Fields["date"]) == "শনিবার, ২ জানুয়ারি ২০২৭");
 
         Console.WriteLine("RESULT pass=" + _pass + " fail=" + _fail);
         return _fail == 0 ? 0 : 1;

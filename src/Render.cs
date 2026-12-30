@@ -126,36 +126,155 @@ namespace BanshkhaliJamaatStudio
             }
             return lines;
         }
-        /* Centred wrapped text; returns y after block. */
-        static float TextC(Graphics g, float cx, float y, string text, string weight,
-            float size, Color color, float maxW, float lh = 1.28f)
+        /* ---- v0.3.0 universal auto-fit text engine ----
+           Text always fits its box: font shrinks in steps, wraps to at
+           most maxLines, final line ellipsized. Never overflows. */
+        public class FitResult
         {
+            public float Size; public List<string> Lines; public float Height;
+        }
+        static FitResult ComputeFit(Graphics g, string text, string weight,
+            float startSize, float minSize, float maxW, int maxLines, float lh)
+        {
+            text = (text ?? "").Trim();
+            if (text.Length == 0)
+                return new FitResult { Size = startSize, Lines = new List<string>(), Height = 0 };
+            float size = TextFit.ChooseSize(
+                sz => {
+                    var ls = Wrap(g, text, Fonts.Get(weight, sz), maxW);
+                    foreach (string l in ls)
+                        if (Measure(g, l, Fonts.Get(weight, sz)) > maxW) return maxLines + 1;
+                    return ls.Count;
+                }, startSize, minSize, maxLines);
             var f = Fonts.Get(weight, size);
-            using (var brush = new SolidBrush(color)) {
-                foreach (string line in Wrap(g, text, f, maxW)) {
+            var lines = Wrap(g, text, f, maxW);
+            if (lines.Count > maxLines) {
+                var kept = lines.GetRange(0, maxLines);
+                string rest = string.Join(" ", lines.GetRange(maxLines - 1,
+                    lines.Count - (maxLines - 1)).ToArray());
+                kept[maxLines - 1] = TextFit.Ellipsize(rest,
+                    t => Measure(g, t, f), maxW);
+                lines = kept;
+            }
+            for (int i = 0; i < lines.Count; i++)
+                if (Measure(g, lines[i], f) > maxW)
+                    lines[i] = TextFit.Ellipsize(lines[i], t => Measure(g, t, f), maxW);
+            return new FitResult { Size = size, Lines = lines, Height = lines.Count * size * lh };
+        }
+        static float DrawFitC(Graphics g, float cx, float y, string weight,
+            Color color, FitResult fit, float lh)
+        {
+            var f = Fonts.Get(weight, fit.Size);
+            using (var brush = new SolidBrush(color))
+                foreach (string line in fit.Lines) {
                     float w = Measure(g, line, f);
                     g.DrawString(line, f, brush, cx - w / 2, y, StringFormat.GenericTypographic);
-                    y += size * lh;
+                    y += fit.Size * lh;
                 }
-            }
             return y;
         }
-        static float TextL(Graphics g, float x, float y, string text, string weight,
-            float size, Color color, float maxW, float lh = 1.5f)
+        /* Centred auto-fit text; returns y after block. */
+        static float TextC(Graphics g, float cx, float y, string text, string weight,
+            float size, Color color, float maxW, float lh = 1.28f,
+            float minSize = 0, int maxLines = 2)
         {
-            var f = Fonts.Get(weight, size);
-            using (var brush = new SolidBrush(color)) {
-                foreach (string line in Wrap(g, text, f, maxW)) {
+            if (minSize <= 0) minSize = Math.Max(18, size * 0.55f);
+            var fit = ComputeFit(g, text, weight, size, minSize, maxW, maxLines, lh);
+            return DrawFitC(g, cx, y, weight, color, fit, lh);
+        }
+        static float TextL(Graphics g, float x, float y, string text, string weight,
+            float size, Color color, float maxW, float lh = 1.5f,
+            float minSize = 0, int maxLines = 40)
+        {
+            if (minSize <= 0) minSize = Math.Max(18, size * 0.7f);
+            var fit = ComputeFit(g, text, weight, size, minSize, maxW, maxLines, lh);
+            var f = Fonts.Get(weight, fit.Size);
+            using (var brush = new SolidBrush(color))
+                foreach (string line in fit.Lines) {
                     g.DrawString(line, f, brush, x, y, StringFormat.GenericTypographic);
-                    y += size * lh;
+                    y += fit.Size * lh;
+                }
+            return y;
+        }
+
+        /* Panel text block: measured as a whole, shrunk until it fits
+           between top and bottom (footer-safe), vertically centred. */
+        class Txt
+        {
+            public string Text, Weight; public float Size, Min, MaxW, Lh = 1.28f, Gap;
+            public Color Color; public int MaxLines = 2;
+            public Txt(string text, string weight, float size, Color color, float maxW,
+                float gap = 0, int maxLines = 2, float min = 0)
+            {
+                Text = text; Weight = weight; Size = size; Color = color; MaxW = maxW;
+                Gap = gap; MaxLines = maxLines;
+                Min = min > 0 ? min : Math.Max(18, size * 0.55f);
+            }
+        }
+        static void DrawBlock(Graphics g, float cx, float top, float bottom, List<Txt> items)
+        {
+            var active = new List<Txt>();
+            foreach (var it in items)
+                if (!string.IsNullOrEmpty(it.Text) && it.Text.Trim().Length > 0) active.Add(it);
+            if (active.Count == 0) return;
+            float avail = bottom - top;
+            List<FitResult> fits = null; float total = 0;
+            for (int guard = 0; guard < 60; guard++) {
+                fits = new List<FitResult>(); total = 0;
+                foreach (var it in active) {
+                    var fit = ComputeFit(g, it.Text, it.Weight, it.Size, Math.Min(it.Min, it.Size),
+                        it.MaxW, it.MaxLines, it.Lh);
+                    fits.Add(fit); total += it.Gap + fit.Height;
+                }
+                if (total <= avail) break;
+                bool shrunk = false;
+                foreach (var it in active)
+                    if (it.Size > it.Min + 1) { it.Size = Math.Max(it.Min, it.Size - 3); shrunk = true; }
+                if (!shrunk) {
+                    // emergency phase (text beyond field limits): shrink
+                    // below normal minimums rather than touch the footer
+                    foreach (var it in active)
+                        if (it.Size > 20) { it.Size = Math.Max(20, it.Size - 3); shrunk = true; }
+                    if (!shrunk) break;
                 }
             }
-            return y;
+            float y = top + Math.Max(0, (avail - total) / 2);
+            for (int i = 0; i < active.Count; i++) {
+                y += active[i].Gap;
+                y = DrawFitC(g, cx, y, active[i].Weight, active[i].Color, fits[i], active[i].Lh);
+            }
         }
         static void Rect(Graphics g, Color c, float x, float y, float w, float h)
         { using (var b = new SolidBrush(c)) g.FillRectangle(b, x, y, w, h); }
         static void GoldRule(Graphics g, float cx, float y, Color c)
-        { using (var p = new Pen(c, 5)) g.DrawLine(p, cx - 90, y, cx + 90, y); }
+        {
+            using (var p = new Pen(c, 5)) {
+                g.DrawLine(p, cx - 110, y, cx - 18, y);
+                g.DrawLine(p, cx + 18, y, cx + 110, y);
+            }
+            using (var b = new SolidBrush(c))
+                g.FillPolygon(b, new[] { new PointF(cx, y - 9), new PointF(cx + 9, y),
+                    new PointF(cx, y + 9), new PointF(cx - 9, y) });
+        }
+        /* Location pin icon (white on chip). */
+        static void PinIcon(Graphics g, float cx, float cy, float r, Color c)
+        {
+            using (var b = new SolidBrush(c)) {
+                g.FillEllipse(b, cx - r, cy - r, r * 2, r * 2);
+                g.FillPolygon(b, new[] { new PointF(cx - r * 0.72f, cy + r * 0.55f),
+                    new PointF(cx + r * 0.72f, cy + r * 0.55f),
+                    new PointF(cx, cy + r * 1.9f) });
+            }
+        }
+        /* Facebook "f" badge. */
+        static void FbIcon(Graphics g, float cx, float cy, float r, Color bg, Color fg)
+        {
+            using (var b = new SolidBrush(bg)) g.FillEllipse(b, cx - r, cy - r, r * 2, r * 2);
+            var f = Fonts.Get("black", r * 1.5f);
+            float w = Measure(g, "f", f);
+            using (var b = new SolidBrush(fg))
+                g.DrawString("f", f, b, cx - w / 2, cy - r * 0.92f, StringFormat.GenericTypographic);
+        }
 
         static GraphicsPath Rounded(RectangleF r, float rad)
         {
@@ -218,63 +337,140 @@ namespace BanshkhaliJamaatStudio
                         bw ? Color.FromArgb(210, 210, 210) : Color.FromArgb(198, 220, 205),
                         bw ? Color.FromArgb(140, 140, 140) : Color.FromArgb(120, 165, 138)))
                         g.FillRectangle(grad, box);
-                    var sil = bw ? Color.FromArgb(90, 90, 90) : Color.FromArgb(70, 110, 88);
-                    float cx = box.X + box.Width / 2, cy = box.Y + box.Height * 0.40f;
-                    float r = Math.Min(box.Width, box.Height) * 0.17f;
-                    using (var b = new SolidBrush(sil)) {
-                        g.FillEllipse(b, cx - r, cy - r, r * 2, r * 2);
-                        g.FillPie(b, cx - r * 1.9f, cy + r * 0.55f, r * 3.8f, r * 2.85f, 180, 180);
+                    // professional placeholder: camera icon + instruction
+                    var ink2 = bw ? Color.FromArgb(70, 70, 70) : Color.FromArgb(28, 84, 54);
+                    float cx = box.X + box.Width / 2, cy = box.Y + box.Height * 0.42f;
+                    float cw2 = Math.Min(box.Width, box.Height) * 0.30f;
+                    float ch2 = cw2 * 0.72f;
+                    using (var pen = new Pen(Color.FromArgb(200, ink2), Math.Max(4, cw2 * 0.045f))) {
+                        using (var camPath = Rounded(new RectangleF(cx - cw2 / 2, cy - ch2 / 2, cw2, ch2), 18))
+                            g.DrawPath(pen, camPath);
+                        g.DrawEllipse(pen, cx - ch2 * 0.30f, cy - ch2 * 0.30f, ch2 * 0.60f, ch2 * 0.60f);
+                        g.DrawRectangle(pen, cx - cw2 * 0.16f, cy - ch2 / 2 - ch2 * 0.16f,
+                            cw2 * 0.32f, ch2 * 0.16f);
                     }
-                    float fs = Math.Max(20, Math.Min(box.Width, box.Height) * 0.075f);
-                    var f = Fonts.Get("bold", fs);
-                    float lw = Measure(g, label, f);
-                    var labRect = new RectangleF(cx - lw / 2 - 16,
-                        box.Bottom - Math.Min(box.Width, box.Height) * 0.16f - 8,
-                        lw + 32, fs + 22);
-                    using (var p = Rounded(labRect, 12))
-                    using (var b = new SolidBrush(Color.FromArgb(225, 255, 255, 255)))
-                        g.FillPath(b, p);
-                    using (var b = new SolidBrush(bw ? Color.FromArgb(40, 40, 40) : Color.FromArgb(25, 70, 45)))
-                        g.DrawString(label, f, b, cx - lw / 2, labRect.Y + 8, StringFormat.GenericTypographic);
+                    using (var b2 = new SolidBrush(ink2))
+                        g.FillEllipse(b2, cx + cw2 * 0.34f, cy - ch2 * 0.36f, 10, 10);
+                    float fs = Math.Max(20, Math.Min(box.Width, box.Height) * 0.070f);
+                    TextC(g, cx, cy + ch2 / 2 + 18, "ছবি বেছে নিন", "bold", fs, ink2,
+                        box.Width - 60, 1.2f, fs * 0.7f, 1);
+                    float fs2 = Math.Max(16, fs * 0.72f);
+                    TextC(g, cx, cy + ch2 / 2 + 18 + fs * 1.25f, label, "semi", fs2,
+                        Color.FromArgb(190, ink2), box.Width - 60, 1.2f, fs2 * 0.7f, 1);
                 }
             }
             g.Restore(state);
         }
 
-        static void FooterStrip(Graphics g, DesignInput d, int w, int h, float height = 46)
+        static void FooterStrip(Graphics g, DesignInput d, int w, int h, float height = 56)
         {
             Rect(g, Footer, 0, h - height, w, height);
-            string text = d.OrgName + "   ।   " + d.FooterPage;
-            float size = height * 0.52f;
-            while (size > 16 && Measure(g, text, Fonts.Get("semi", size)) > w - 60) size -= 2;
-            TextC(g, w / 2f, h - height + height * 0.20f, text, "semi", size, Color.White, w - 40);
+            Rect(g, Gold, 0, h - height, w, 3);
+            float cy = h - height / 2f;
+            DrawLogo(g, d.Logo, 16 + (height - 14) / 2f, cy, height - 14);
+            float size = height * 0.50f;
+            string org = d.OrgName, page = d.FooterPage;
+            while (size > 17) {
+                float need = height + 14 + Measure(g, org, Fonts.Get("bold", size))
+                    + 44 + Measure(g, page, Fonts.Get("semi", size)) + 30;
+                if (need <= w) break;
+                size -= 2;
+            }
+            var fo = Fonts.Get("bold", size);
+            using (var b = new SolidBrush(Color.White))
+                g.DrawString(org, fo, b, height + 14, cy - size * 0.62f,
+                    StringFormat.GenericTypographic);
+            var fp = Fonts.Get("semi", size);
+            string pageFit = TextFit.Ellipsize(page, t => Measure(g, t, fp),
+                Math.Max(80, w - (height + 14 + Measure(g, org, fo) + 74)));
+            float pw = Measure(g, pageFit, fp);
+            FbIcon(g, w - 26 - pw - 24, cy, size * 0.52f, Color.White, Footer);
+            using (var b = new SolidBrush(Color.White))
+                g.DrawString(pageFit, fp, b, w - 26 - pw, cy - size * 0.62f,
+                    StringFormat.GenericTypographic);
         }
 
         public static readonly Color MW = Color.FromArgb(4, 30, 17);
         public static readonly Color MW2 = Color.FromArgb(7, 46, 26);
         const int S = 1080;
 
-        static void Chip(Graphics g, string text, Color fill, float x = 28, float y = 84, float size = 34)
+        /* Auto-fit chip: shrinks, wraps to 2 lines, never passes maxRight
+           (logo-safe) or leaves the canvas. Optional pin icon. */
+        static void Chip(Graphics g, string text, Color fill, float x = 28, float y = 84,
+            float size = 34, float maxRight = 900, bool pin = false)
         {
             if (string.IsNullOrEmpty(text) || text.Trim().Length == 0) return;
-            var f = Fonts.Get("bold", size);
-            float cw = Measure(g, text, f);
-            using (var p = Rounded(new RectangleF(x, y, cw + 48, size + 34), 16))
+            float pinW = pin ? size * 0.95f : 0;
+            float maxTextW = maxRight - x - 48 - pinW;
+            var fit = ComputeFit(g, text, "bold", size, 23, maxTextW, 2, 1.22f);
+            float textW = 0;
+            foreach (string l in fit.Lines)
+                textW = Math.Max(textW, Measure(g, l, Fonts.Get("bold", fit.Size)));
+            float chipW = textW + 48 + pinW;
+            float chipH = fit.Height + 30;
+            using (var p = Rounded(new RectangleF(x, y, chipW, chipH), 16))
             using (var b = new SolidBrush(fill)) g.FillPath(b, p);
+            if (pin) PinIcon(g, x + 30, y + chipH / 2 - 6, fit.Size * 0.34f, Color.White);
+            var f = Fonts.Get("bold", fit.Size);
+            float ty = y + 13;
             using (var b = new SolidBrush(Color.White))
-                g.DrawString(text, f, b, x + 24, y + 12, StringFormat.GenericTypographic);
+                foreach (string line in fit.Lines) {
+                    g.DrawString(line, f, b, x + 24 + pinW, ty, StringFormat.GenericTypographic);
+                    ty += fit.Size * 1.22f;
+                }
+        }
+        /* Date + place chip: Bengali date from picker, place with pin.
+           Falls back to legacy free-text chip from old projects. */
+        static void DateChip(Graphics g, DesignInput d, Color fill, float x = 28, float y = 84)
+        {
+            string date = BengaliDate.Display(d.Get("date", ""));
+            string place = d.Get("place", "").Trim();
+            if (date.Length == 0 && place.Length == 0) {
+                string legacy = d.Get("chip", "").Trim();
+                if (legacy.Length > 0) Chip(g, legacy, fill, x, y, 34, 900, pin: true);
+                return;
+            }
+            string text = date.Length > 0 && place.Length > 0
+                ? date + "   ।   " + place : (date + place);
+            Chip(g, text, fill, x, y, 34, 900, pin: place.Length > 0);
         }
         static void Bug(Graphics g, DesignInput d, float cx = S - 94, float cy = 94, float dia = 142)
         { DrawLogo(g, d.Logo, cx, cy, dia, ring: Color.White); }
         static void PanelFooter(Graphics g, DesignInput d, int w, int h, bool dark = true)
         {
-            using (var p = new Pen(dark ? Color.White : Green, 2))
-                g.DrawLine(p, w / 2f - 330, h - 86, w / 2f + 330, h - 86);
-            string text = d.OrgName + "  ।  " + d.FooterPage;
+            var lineC = dark ? Color.FromArgb(160, 255, 255, 255) : Green;
+            using (var p = new Pen(lineC, 2)) {
+                g.DrawLine(p, w / 2f - 330, h - 86, w / 2f - 16, h - 86);
+                g.DrawLine(p, w / 2f + 16, h - 86, w / 2f + 330, h - 86);
+            }
+            using (var b = new SolidBrush(Gold))
+                g.FillPolygon(b, new[] { new PointF(w / 2f, h - 95), new PointF(w / 2f + 9, h - 86),
+                    new PointF(w / 2f, h - 77), new PointF(w / 2f - 9, h - 86) });
+            string org = d.OrgName, page = d.FooterPage;
             float size = 29;
-            while (size > 20 && Measure(g, text, Fonts.Get("semi", size)) > w - 70) size -= 2;
-            TextC(g, w / 2f, h - 68, text, "semi", size,
-                dark ? Color.FromArgb(205, 228, 215) : Green, w - 40);
+            while (size > 19) {
+                float need = Measure(g, org, Fonts.Get("semi", size)) + 30
+                    + size * 1.1f + Measure(g, page, Fonts.Get("semi", size));
+                if (need <= w - 70) break;
+                size -= 2;
+            }
+            var f = Fonts.Get("semi", size);
+            string pageFit = TextFit.Ellipsize(page, t => Measure(g, t, f),
+                Math.Max(90, w - 70 - Measure(g, org, f) - 30 - size * 1.1f));
+            float total = Measure(g, org, f) + 30 + size * 1.1f + Measure(g, pageFit, f);
+            float x = w / 2f - total / 2;
+            var col = dark ? Color.FromArgb(205, 228, 215) : Green;
+            using (var b = new SolidBrush(col)) {
+                g.DrawString(org, f, b, x, h - 68, StringFormat.GenericTypographic);
+                x += Measure(g, org, f) + 15;
+                g.DrawString("।", f, b, x, h - 68, StringFormat.GenericTypographic);
+                x += 15 + size * 0.55f;
+            }
+            FbIcon(g, x, h - 68 + size * 0.55f, size * 0.52f,
+                dark ? Color.White : Green, dark ? MW : Color.White);
+            using (var b = new SolidBrush(col))
+                g.DrawString(pageFit, f, b, x + size * 0.72f, h - 68,
+                    StringFormat.GenericTypographic);
         }
         static string TitleLine(DesignInput d)
         { return d.Get("title", "আমীর") + ", " + d.OrgName; }
@@ -285,16 +481,19 @@ namespace BanshkhaliJamaatStudio
             var bmp = Canvas(S, S, MW);
             using (var g = G(bmp)) {
                 PhotoBox(g, d, new RectangleF(0, 0, S, 590), "কর্মসূচির ছবি এখানে বসবে");
-                Chip(g, d.Get("chip", "তারিখ এখানে বসবে"), Red);
+                DateChip(g, d, Red);
                 Bug(g, d);
                 Rect(g, MW, 0, 590, S, S - 590); Rect(g, Gold, 0, 590, S, 6);
-                float y = 632;
-                y = TextC(g, S / 2f, y, d.Get("title1", "কর্মসূচির শিরোনাম"), "xbold", 62, Color.White, 980);
-                y = TextC(g, S / 2f, y + 2, d.Get("title2", "এখানে বসবে"), "black", 78, Yellow, 980);
-                y += 16;
-                TextC(g, S / 2f, y, "সময়: " + d.Get("datetime", "সময় এখানে বসবে") +
-                    "   ।   স্থান: " + d.Get("place", "স্থানের নাম এখানে বসবে"),
-                    "bold", 36, Color.FromArgb(220, 238, 228), 1000);
+                string when = "";
+                string time = d.Get("time", d.Get("datetime", "")).Trim();
+                string place = d.Get("place", "").Trim();
+                if (time.Length > 0) when = "সময়: " + time;
+                if (place.Length > 0) when += (when.Length > 0 ? "   ।   " : "") + "স্থান: " + place;
+                DrawBlock(g, S / 2f, 612, S - 104, new List<Txt> {
+                    new Txt(d.Get("title1", "কর্মসূচির শিরোনাম"), "xbold", 62, Color.White, 980, maxLines: 2),
+                    new Txt(d.Get("title2", "এখানে বসবে"), "black", 78, Yellow, 980, gap: 4, maxLines: 2),
+                    new Txt(when, "bold", 36, Color.FromArgb(220, 238, 228), 1000, gap: 22, maxLines: 2, min: 25),
+                });
                 PanelFooter(g, d, S, S);
             }
             return bmp;
@@ -305,15 +504,15 @@ namespace BanshkhaliJamaatStudio
             var bmp = Canvas(S, S, MW);
             using (var g = G(bmp)) {
                 PhotoBox(g, d, new RectangleF(0, 0, S, 648), "ছবি এখানে বসবে");
-                Chip(g, d.Get("chip", "বাঁশখালী, তারিখ এখানে বসবে"), Red);
+                DateChip(g, d, Red);
                 Bug(g, d);
                 Rect(g, MW, 0, 648, S, S - 648); Rect(g, Gold, 0, 648, S, 6);
-                float y = 688;
-                y = TextC(g, S / 2f, y, d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে,"), "xbold", 52, Color.White, 980);
-                y = TextC(g, S / 2f, y + 2, d.Get("quote2", "দ্বিতীয় লাইন এখানে বসবে”"), "xbold", 52, Color.White, 980);
-                y += 20;
-                y = TextC(g, S / 2f, y, d.Get("name", "নাম এখানে বসবে"), "black", 50, Gold, 980);
-                TextC(g, S / 2f, y + 2, TitleLine(d), "semi", 33, Color.White, 1010);
+                DrawBlock(g, S / 2f, 666, S - 104, new List<Txt> {
+                    new Txt(d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে,"), "xbold", 52, Color.White, 980, maxLines: 2, min: 34),
+                    new Txt(d.Get("quote2", "দ্বিতীয় লাইন এখানে বসবে”"), "xbold", 52, Color.White, 980, gap: 2, maxLines: 2, min: 34),
+                    new Txt(d.Get("name", "নাম এখানে বসবে"), "black", 50, Gold, 980, gap: 20, maxLines: 1, min: 32),
+                    new Txt(TitleLine(d), "semi", 33, Color.White, 1010, gap: 4, maxLines: 2, min: 24),
+                });
                 PanelFooter(g, d, S, S);
             }
             return bmp;
@@ -340,19 +539,18 @@ namespace BanshkhaliJamaatStudio
                 PhotoBox(g, d, new RectangleF(0, 0, S, 520), "ছবি এখানে বসবে (সাদা-কালো)", bw: true);
                 Rect(g, Ink, 0, 0, S, 12);
                 Ribbon(g, S - 150, 22);
-                float y = 556;
-                y = TextC(g, S / 2f, y, "শোক বার্তা", "black", 88, Ink, 980);
-                using (var p = new Pen(Ink, 4)) g.DrawLine(p, S / 2f - 120, y + 14, S / 2f + 120, y + 14);
-                y += 48;
-                y = TextC(g, S / 2f, y, d.Get("deceased", "নাম এখানে বসবে") + "-এর ইন্তেকালে গভীর শোক প্রকাশ",
-                    "xbold", 44, Ink, 1000);
-                y += 14;
-                y = TextC(g, S / 2f, y, d.Get("dua",
-                    "আল্লাহ তায়ালা মরহুমকে জান্নাতুল ফেরদাউস নসিব করুন। আমীন।"), "med", 34, Grey, 1000);
-                y += 22;
-                y = TextC(g, S / 2f, y, d.Get("name", "নাম এখানে বসবে"), "black", 44, Green, 980);
-                TextC(g, S / 2f, y + 2, d.Get("title", "আমীর") + ", " + Orgs.Branch[d.Org],
-                    "semi", 32, Ink, 980);
+                float y = TextC(g, S / 2f, 540, "শোক বার্তা", "black", 88, Ink, 980, 1.28f, 60, 1);
+                GoldRule(g, S / 2f, y + 16, Ink);
+                DrawBlock(g, S / 2f, y + 40, S - 76, new List<Txt> {
+                    new Txt(d.Get("deceased", "নাম এখানে বসবে") + "-এর ইন্তেকালে গভীর শোক প্রকাশ",
+                        "xbold", 44, Ink, 1000, maxLines: 2, min: 30),
+                    new Txt(d.Get("dua", "আল্লাহ তায়ালা মরহুমকে জান্নাতুল ফেরদাউস নসিব করুন। আমীন।"),
+                        "med", 34, Grey, 1000, gap: 16, maxLines: 3, min: 25),
+                    new Txt(d.Get("name", "নাম এখানে বসবে"), "black", 44, Green, 980,
+                        gap: 24, maxLines: 1, min: 30),
+                    new Txt(d.Get("title", "আমীর") + ", " + Orgs.Branch[d.Org],
+                        "semi", 32, Ink, 980, gap: 4, maxLines: 2, min: 23),
+                });
                 FooterStrip(g, d, S, S, 56);
             }
             return bmp;
@@ -365,14 +563,15 @@ namespace BanshkhaliJamaatStudio
                 PhotoBox(g, d, new RectangleF(0, 0, S, 560), "ছবি এখানে বসবে");
                 Bug(g, d);
                 Rect(g, Green, 0, 560, S, S - 560); Rect(g, Gold, 0, 560, S, 6);
-                float y = 600;
-                y = TextC(g, S / 2f, y, d.Get("headline", "অভিনন্দন"), "black", 104, Yellow, 980);
-                y = TextC(g, S / 2f, y + 8, d.Get("sub", "নতুন দায়িত্ব পাওয়ায় আন্তরিক শুভেচ্ছা"),
-                    "xbold", 44, Color.White, 1000);
-                y += 24;
-                y = TextC(g, S / 2f, y, d.Get("name", "নাম এখানে বসবে"), "black", 54, Color.White, 980);
-                TextC(g, S / 2f, y + 4, d.Get("title", "পদবি এখানে বসবে"), "semi", 36,
-                    Color.FromArgb(220, 238, 228), 980);
+                DrawBlock(g, S / 2f, 582, S - 104, new List<Txt> {
+                    new Txt(d.Get("headline", "অভিনন্দন"), "black", 104, Yellow, 980, maxLines: 1, min: 48),
+                    new Txt(d.Get("sub", "নতুন দায়িত্ব পাওয়ায় আন্তরিক শুভেচ্ছা"),
+                        "xbold", 44, Color.White, 1000, gap: 10, maxLines: 2, min: 29),
+                    new Txt(d.Get("name", "নাম এখানে বসবে"), "black", 54, Color.White, 980,
+                        gap: 26, maxLines: 1, min: 34),
+                    new Txt(d.Get("title", "পদবি এখানে বসবে"), "semi", 36,
+                        Color.FromArgb(220, 238, 228), 980, gap: 6, maxLines: 2, min: 25),
+                });
                 PanelFooter(g, d, S, S);
             }
             return bmp;
@@ -437,17 +636,25 @@ namespace BanshkhaliJamaatStudio
                     }
                 PhotoBox(g, d, new RectangleF(96, 560, 340, 340), "ছবি এখানে বসবে", circle: true);
                 using (var p = new Pen(Gold, 7)) g.DrawEllipse(p, 96, 560, 340, 340);
-                float y = 252;
+                float y = 240;
                 y = TextC(g, S / 2f, y, d.Get("occasion", "পবিত্র ঈদুল ফিতর উপলক্ষে"), "semi", 44,
-                    Color.FromArgb(255, 232, 180), 900);
-                y = TextC(g, S / 2f, y + 18, d.Get("headline", "ঈদ মোবারক"), "serifblack", 150,
-                    Color.FromArgb(255, 205, 90), 960);
-                using (var p = new Pen(Gold, 5)) g.DrawLine(p, S / 2f - 150, y + 22, S / 2f + 150, y + 22);
-                float cx = 745; y = 640;
-                y = TextC(g, cx, y, d.Get("name", "নাম এখানে বসবে"), "black", 52, Color.White, 560);
-                y = TextC(g, cx, y + 8, d.Get("title", "আমীর") + ", " + Orgs.MainLine[d.Org],
-                    "semi", 34, Color.FromArgb(255, 232, 180), 580);
-                TextC(g, cx, y, Orgs.Branch[d.Org], "semi", 34, Color.FromArgb(255, 232, 180), 580);
+                    Color.FromArgb(255, 232, 180), 900, 1.28f, 30, 2);
+                y = TextC(g, S / 2f, y + 14, d.Get("headline", "ঈদ মোবারক"), "serifblack", 150,
+                    Color.FromArgb(255, 205, 90), 960, 1.28f, 70, 1);
+                GoldRule(g, S / 2f, Math.Min(y + 24, 548), Gold);
+                // name panel: fixed box right of portrait, auto-fit inside
+                using (var path = Rounded(new RectangleF(470, 612, 552, 268), 20))
+                using (var b = new SolidBrush(Color.FromArgb(120, 2, 18, 10))) g.FillPath(b, path);
+                using (var pen = new Pen(Color.FromArgb(150, 201, 168, 76), 2))
+                using (var path = Rounded(new RectangleF(470, 612, 552, 268), 20)) g.DrawPath(pen, path);
+                DrawBlock(g, 746, 630, 862, new List<Txt> {
+                    new Txt(d.Get("name", "নাম এখানে বসবে"), "black", 50, Color.White, 510,
+                        maxLines: 2, min: 30),
+                    new Txt(d.Get("title", "আমীর") + ", " + Orgs.MainLine[d.Org],
+                        "semi", 33, Color.FromArgb(255, 232, 180), 520, gap: 10, maxLines: 2, min: 23),
+                    new Txt(Orgs.Branch[d.Org], "semi", 33,
+                        Color.FromArgb(255, 232, 180), 520, gap: 2, maxLines: 1, min: 23),
+                });
             }
             return bmp;
         }
@@ -456,8 +663,10 @@ namespace BanshkhaliJamaatStudio
         {
             Rect(g, band, 0, 0, S, 250); Rect(g, Gold, 0, 250, S, 6);
             DrawLogo(g, d.Logo, 148, 125, 194);
-            TextC(g, 640, 50, Orgs.MainLine[d.Org], "black", 57, Color.White, 780);
-            TextC(g, 640, 130, Orgs.Branch[d.Org], "black", 53, Yellow, 780);
+            DrawBlock(g, 640, 34, 232, new List<Txt> {
+                new Txt(Orgs.MainLine[d.Org], "black", 57, Color.White, 790, maxLines: 1, min: 34),
+                new Txt(Orgs.Branch[d.Org], "black", 53, Yellow, 790, gap: 10, maxLines: 1, min: 32),
+            });
         }
 
         public static Bitmap InvitationPoster(DesignInput d)
@@ -465,29 +674,68 @@ namespace BanshkhaliJamaatStudio
             var bmp = Canvas(S, S, Color.White);
             using (var g = G(bmp)) {
                 HeaderBand(g, d, Green);
-                float y = 292;
-                y = TextC(g, S / 2f, y, d.Get("headline", "আমন্ত্রণ"), "black", 88, Red, 980);
-                y = TextC(g, S / 2f, y + 6, d.Get("programme", "কর্মসূচির নাম এখানে বসবে"),
-                    "xbold", 56, Ink, 1000);
-                using (var p = new Pen(Gold, 5)) g.DrawLine(p, S / 2f - 100, y + 18, S / 2f + 100, y + 18);
-                y += 56;
+                float y = TextC(g, S / 2f, 282, d.Get("headline", "আমন্ত্রণ"), "black", 88, Red,
+                    980, 1.28f, 52, 1);
+                y = TextC(g, S / 2f, y + 4, d.Get("programme", "কর্মসূচির নাম এখানে বসবে"),
+                    "xbold", 56, Ink, 1000, 1.28f, 36, 2);
+                GoldRule(g, S / 2f, y + 20, Gold);
+                y += 52;
+                string dateText = BengaliDate.Display(d.Get("date", ""));
+                string timeText = d.Get("time", d.Get("datetime", "")).Trim();
+                string when = dateText.Length > 0 && timeText.Length > 0
+                    ? dateText + ", " + timeText : dateText + timeText;
                 var rows = new[] {
-                    new[] { "প্রধান অতিথি", d.Get("chief", "নাম এখানে বসবে") },
-                    new[] { "সভাপতি", d.Get("chair", "নাম এখানে বসবে") },
-                    new[] { "তারিখ ও সময়", d.Get("datetime", "তারিখ, সময় এখানে বসবে") },
-                    new[] { "স্থান", d.Get("place", "স্থানের নাম এখানে বসবে") } };
+                    new[] { "প্রধান অতিথি", d.Get("chief", "নাম এখানে বসবে"), "person" },
+                    new[] { "সভাপতি", d.Get("chair", "নাম এখানে বসবে"), "person" },
+                    new[] { "তারিখ ও সময়", when.Length > 0 ? when : "তারিখ, সময় এখানে বসবে", "cal" },
+                    new[] { "স্থান", d.Get("place", "স্থানের নাম এখানে বসবে"), "pin" } };
+                // budget all rows + note above footer; shrink rows if needed
+                var rowFits = new List<FitResult>();
+                float rowsNeed = 0;
                 foreach (var row in rows) {
-                    using (var p = Rounded(new RectangleF(90, y, 270, 64), 12))
-                    using (var b = new SolidBrush(Green)) g.FillPath(b, p);
-                    TextC(g, 225, y + 9, row[0], "bold", 36, Color.White, 260);
-                    var f = Fonts.Get("semi", 38);
-                    using (var b = new SolidBrush(Ink))
-                        g.DrawString(row[1], f, b, 392, y + 9, StringFormat.GenericTypographic);
-                    y += 88;
+                    var rf = ComputeFit(g, row[1], "semi", 38, 27, 590, 2, 1.25f);
+                    rowFits.Add(rf);
+                    rowsNeed += Math.Max(66, rf.Height + 26) + 20;
                 }
-                y += 2;
-                TextC(g, S / 2f, y, d.Get("note", "উপস্থিতির অনুরোধসহ আমন্ত্রণ জানানো হলো (নমুনা লেখা)"),
-                    "semi", 33, Grey, 1000);
+                float rowsAvail = (S - 170) - y;
+                float rowScale = rowsNeed > rowsAvail ? rowsAvail / rowsNeed : 1f;
+                int rowIdx = 0;
+                foreach (var row in rows) {
+                    var fit = rowFits[rowIdx++];
+                    if (rowScale < 1f)
+                        fit = ComputeFit(g, row[1], "semi", 38 * rowScale, 24, 590, 2, 1.25f);
+                    float rowH = Math.Max(54, (Math.Max(66, fit.Height + 26)) * rowScale);
+                    rowH = Math.Max(rowH, fit.Height + 18);
+                    using (var p = Rounded(new RectangleF(80, y, 300, rowH), 12))
+                    using (var b = new SolidBrush(Green)) g.FillPath(b, p);
+                    // row icon
+                    float ix = 116, iy = y + rowH / 2;
+                    if (row[2] == "pin") PinIcon(g, ix, iy - 8, 13, Color.White);
+                    else if (row[2] == "cal") {
+                        using (var pen = new Pen(Color.White, 4)) {
+                            g.DrawRectangle(pen, ix - 15, iy - 14, 30, 28);
+                            g.DrawLine(pen, ix - 15, iy - 4, ix + 15, iy - 4);
+                        }
+                    } else {
+                        using (var b = new SolidBrush(Color.White)) {
+                            g.FillEllipse(b, ix - 10, iy - 20, 20, 20);
+                            g.FillPie(b, ix - 17, iy + 2, 34, 26, 180, 180);
+                        }
+                    }
+                    TextC(g, 258, y + rowH / 2 - 24, row[0], "bold", 35, Color.White,
+                        220, 1.2f, 26, 1);
+                    var f = Fonts.Get("semi", fit.Size);
+                    float vy = y + Math.Max(8, (rowH - fit.Height) / 2);
+                    using (var b = new SolidBrush(Ink))
+                        foreach (string line in fit.Lines) {
+                            g.DrawString(line, f, b, 408, vy, StringFormat.GenericTypographic);
+                            vy += fit.Size * 1.25f;
+                        }
+                    y += rowH + 20 * rowScale;
+                }
+                TextC(g, S / 2f, Math.Min(y + 2, S - 132), d.Get("note",
+                    "উপস্থিতির অনুরোধসহ আমন্ত্রণ জানানো হলো (নমুনা লেখা)"),
+                    "semi", 33, Grey, 1000, 1.28f, 24, 2);
                 FooterStrip(g, d, S, S, 56);
             }
             return bmp;
@@ -498,38 +746,62 @@ namespace BanshkhaliJamaatStudio
             var bmp = Canvas(S, S, Color.White);
             using (var g = G(bmp)) {
                 HeaderBand(g, d, MW);
-                float y = 292;
-                y = TextC(g, S / 2f, y, d.Get("headline", "কমিটি ঘোষণা"), "black", 76, Green, 980);
-                y = TextC(g, S / 2f, y + 4, d.Get("session", "সেশন এখানে বসবে (নমুনা)"), "bold", 38, Red, 980);
-                y += 30;
+                float y = TextC(g, S / 2f, 282, d.Get("headline", "কমিটি ঘোষণা"), "black", 76,
+                    Green, 980, 1.28f, 46, 1);
+                y = TextC(g, S / 2f, y + 2, d.Get("session", "সেশন এখানে বসবে (নমুনা)"),
+                    "bold", 38, Red, 980, 1.28f, 26, 1);
+                y += 26;
                 string rowsText = d.Get("rows",
                     "নাম এখানে বসবে — আমীর\nনাম এখানে বসবে — নায়েবে আমীর\n" +
                     "নাম এখানে বসবে — সেক্রেটারি\nনাম এখানে বসবে — যুগ্ম সেক্রেটারি\n" +
                     "নাম এখানে বসবে — সাংগঠনিক সম্পাদক\nনাম এখানে বসবে — প্রচার সম্পাদক");
-                var lines = rowsText.Replace("\r", "").Split('\n');
-                float rowH = lines.Length > 6 ? Math.Min(80, 520f / lines.Length) : 80;
-                float fs = rowH >= 80 ? 40 : Math.Max(26, rowH * 0.5f);
-                for (int i = 0; i < lines.Length; i++) {
-                    string line = lines[i].Trim();
-                    if (line.Length == 0) continue;
+                var all = new List<string>();
+                foreach (string l in rowsText.Replace("\r", "").Split('\n'))
+                    if (l.Trim().Length > 0) all.Add(l.Trim());
+                bool capped = all.Count > 12;
+                var lines = capped ? all.GetRange(0, 12) : all;
+                float avail = (S - 84) - y - (capped ? 44 : 0);
+                float rowH = lines.Count > 0
+                    ? Math.Min(82, avail / lines.Count) : 82;
+                float fs = Math.Max(28, Math.Min(40, rowH * 0.52f));
+                for (int i = 0; i < lines.Count; i++) {
+                    string line = lines[i];
                     string name = line, title = "";
                     int sep = line.IndexOf('—');
                     if (sep < 0) sep = line.IndexOf('-');
                     if (sep > 0) { name = line.Substring(0, sep).Trim(); title = line.Substring(sep + 1).Trim(); }
                     if (i % 2 == 0)
-                        using (var p = Rounded(new RectangleF(80, y - 6, S - 160, rowH - 12), 12))
+                        using (var p = Rounded(new RectangleF(64, y, S - 128, rowH - 10), 12))
                         using (var b = new SolidBrush(Color.FromArgb(236, 244, 239))) g.FillPath(b, p);
-                    var fn = Fonts.Get("bold", fs);
-                    using (var b = new SolidBrush(Ink))
-                        g.DrawString(name, fn, b, 120, y + 4, StringFormat.GenericTypographic);
+                    // serial number disc (Bengali digits)
+                    float cy = y + (rowH - 10) / 2;
+                    using (var b = new SolidBrush(Green))
+                        g.FillEllipse(b, 84, cy - 21, 42, 42);
+                    TextC(g, 105, cy - 17, BengaliDate.Digits((i + 1).ToString()),
+                        "bold", 26, Color.White, 42, 1.1f, 20, 1);
+                    // title pill right, name left — both auto-fit, no collision
+                    float pillW = 0;
+                    FitResult tfit = null;
                     if (title.Length > 0) {
-                        var ft = Fonts.Get("bold", fs - 2);
-                        using (var b = new SolidBrush(Green))
-                            g.DrawString(title, ft, b, S - 120 - Measure(g, title, ft), y + 5,
-                                StringFormat.GenericTypographic);
+                        tfit = ComputeFit(g, title, "bold", fs - 4, 22, 380, 1, 1.15f);
+                        pillW = Measure(g, tfit.Lines[0], Fonts.Get("bold", tfit.Size)) + 40;
+                        using (var p = Rounded(new RectangleF(S - 84 - pillW, cy - (tfit.Size + 22) / 2,
+                            pillW, tfit.Size + 22), 16))
+                        using (var b = new SolidBrush(Green)) g.FillPath(b, p);
+                        TextC(g, S - 84 - pillW / 2, cy - tfit.Size * 0.62f, title,
+                            "bold", tfit.Size, Color.White, pillW - 24, 1.15f, 22, 1);
                     }
+                    float nameMaxW = (S - 84 - pillW - 24) - 146;
+                    var nfit = ComputeFit(g, name, "bold", fs, 24, nameMaxW, 1, 1.15f);
+                    var fn = Fonts.Get("bold", nfit.Size);
+                    using (var b = new SolidBrush(Ink))
+                        g.DrawString(nfit.Lines[0], fn, b, 146, cy - nfit.Size * 0.62f,
+                            StringFormat.GenericTypographic);
                     y += rowH;
                 }
+                if (capped)
+                    TextC(g, S / 2f, S - 124, "…আরো নাম আছে (সর্বোচ্চ ১২ জন দেখানো হয়েছে)",
+                        "semi", 28, Grey, 900, 1.2f, 22, 1);
                 FooterStrip(g, d, S, S, 56);
             }
             return bmp;
@@ -597,35 +869,53 @@ namespace BanshkhaliJamaatStudio
             var bmp = Canvas(S, S, sp.Panel);
             using (var g = G(bmp)) {
                 PhotoBox(g, d, new RectangleF(0, 0, S, sp.PhotoH), sp.PhotoLabel, bw: sp.Bw);
-                Chip(g, d.Get("chip", "বাঁশখালী, তারিখ এখানে বসবে"), sp.ChipFill);
+                DateChip(g, d, sp.ChipFill);
                 Bug(g, d);
                 Rect(g, sp.Panel, 0, sp.PhotoH, S, S - sp.PhotoH);
                 Rect(g, sp.Accent, 0, sp.PhotoH, S, 6);
-                float y = sp.PhotoH + 34;
-                string kicker = d.Get("kicker", "");
-                if (kicker.Trim().Length > 0) {
-                    var f = Fonts.Get("bold", 34);
-                    float kw = Measure(g, kicker, f);
-                    using (var p = Rounded(new RectangleF(S / 2f - kw / 2 - 26, y, kw + 52, 62), 14))
+                var items = new List<Txt>();
+                string kicker = d.Get("kicker", "").Trim();
+                // kicker pill drawn as part of block via reserved height:
+                float top = sp.PhotoH + 26;
+                if (kicker.Length > 0) {
+                    var kfit = ComputeFit(g, kicker, "bold", 34, 25, 860, 1, 1.15f);
+                    float kw = Measure(g, kfit.Lines[0], Fonts.Get("bold", kfit.Size));
+                    using (var p = Rounded(new RectangleF(S / 2f - kw / 2 - 28, top, kw + 56, 60), 14))
                     using (var b = new SolidBrush(sp.KickerFill)) g.FillPath(b, p);
-                    using (var b = new SolidBrush(Color.White))
-                        g.DrawString(kicker, f, b, S / 2f - kw / 2, y + 10, StringFormat.GenericTypographic);
-                    y += 84;
+                    TextC(g, S / 2f, top + 11, kicker, "bold", kfit.Size, Color.White,
+                        880, 1.15f, 25, 1);
+                    top += 78;
                 }
-                string h1 = d.Get("h1", ""), h2 = d.Get("h2", ""), h3 = d.Get("h3", "");
-                if (h1.Trim().Length > 0) y = TextC(g, S / 2f, y, h1, sp.W1, sp.S1, sp.C1, 990) + 4;
-                if (h2.Trim().Length > 0) y = TextC(g, S / 2f, y, h2, sp.W2, sp.S2, sp.C2, 990) + 4;
-                if (h3.Trim().Length > 0) y = TextC(g, S / 2f, y, h3, sp.W3, sp.S3, sp.C3, 990) + 4;
-                string sub = d.Get("sub", "");
-                if (sub.Trim().Length > 0) {
-                    y += 12;
-                    y = TextC(g, S / 2f, y, sub, "semi", 35, Color.FromArgb(220, 238, 228), 1000);
+                items.Add(new Txt(d.Get("h1", ""), sp.W1, sp.S1, sp.C1, 990, maxLines: 2, min: 36));
+                items.Add(new Txt(d.Get("h2", ""), sp.W2, sp.S2, sp.C2, 990, gap: 4, maxLines: 2, min: 38));
+                items.Add(new Txt(d.Get("h3", ""), sp.W3, sp.S3, sp.C3, 990, gap: 4, maxLines: 2, min: 36));
+                items.Add(new Txt(d.Get("sub", ""), "semi", 35,
+                    Color.FromArgb(220, 238, 228), 1000, gap: 16, maxLines: 2, min: 26));
+                // name + পদবি: one line if it fits, else name / title stacked;
+                // পদবি shows even when name is empty.
+                string name = d.Get("name", "").Trim();
+                string title = d.Get("title", "").Trim();
+                if (name.Length > 0 && title.Length > 0) {
+                    string combined = name + "  ।  " + title;
+                    var cfit = ComputeFit(g, combined, "bold", 36, 28, 1000, 1, 1.2f);
+                    float cw = Measure(g, cfit.Lines[0], Fonts.Get("bold", cfit.Size));
+                    if (cw <= 1000 && cfit.Size >= 30) {
+                        items.Add(new Txt(combined, "bold", 36, Gold, 1000,
+                            gap: 14, maxLines: 1, min: 28));
+                    } else {
+                        items.Add(new Txt(name, "black", 42, Gold, 1000,
+                            gap: 16, maxLines: 1, min: 30));
+                        items.Add(new Txt(title, "semi", 32, Color.White, 1000,
+                            gap: 3, maxLines: 2, min: 24));
+                    }
+                } else if (name.Length > 0) {
+                    items.Add(new Txt(name, "black", 42, Gold, 1000, gap: 16, maxLines: 1, min: 30));
+                } else if (title.Length > 0 && name.Length == 0
+                    && d.F.ContainsKey("name") && d.F["name"].Trim().Length == 0
+                    && d.F.ContainsKey("__titleTouched")) {
+                    items.Add(new Txt(title, "semi", 34, Gold, 1000, gap: 16, maxLines: 2, min: 25));
                 }
-                string name = d.Get("name", "");
-                if (name.Trim().Length > 0) {
-                    y += 10;
-                    TextC(g, S / 2f, y, name + "  ।  " + d.Get("title", ""), "bold", 36, Gold, 1000);
-                }
+                DrawBlock(g, S / 2f, top, S - 104, items);
                 PanelFooter(g, d, S, S);
             }
             return bmp;
@@ -637,22 +927,27 @@ namespace BanshkhaliJamaatStudio
         {
             var bmp = Canvas(w, h, MW);
             using (var g = G(bmp)) {
-                if (d.Photo != null) PhotoBox(g, d, new RectangleF(0, 0, w, photoH), "");
-                else PhotoBox(g, d, new RectangleF(0, 0, w, photoH), "বড় ছবি এখানে বসবে");
+                PhotoBox(g, d, new RectangleF(0, 0, w, photoH),
+                    d.Photo != null ? "" : "বড় ছবি এখানে বসবে");
                 DrawLogo(g, d.Logo, w - 100, 100, 156, ring: Color.White);
-                Chip(g, d.Get("chip", "বাঁশখালী"), Red, 28, 36, 40);
+                Chip(g, d.Get("chip", "বাঁশখালী"), Red, 28, 36, 40, 840, pin: true);
                 Rect(g, MW, 0, photoH, w, h - photoH);
                 Rect(g, Red, 0, photoH, w, 8);
-                float y = photoH + 40;
-                y = TextC(g, w / 2f, y, d.Get("t1", "সড়ক নির্মাণকাজ"), "black", s1, Color.White, w - 80) + 6;
-                y = TextC(g, w / 2f, y, d.Get("t2", "পরিদর্শনে"), "black", s2, Yellow, w - 80) + 6;
-                string t3 = d.Get("t3", "সংসদ সদস্য");
-                if (s3 > 0 && t3.Trim().Length > 0)
-                    TextC(g, w / 2f, y, t3, "black", s3, Color.White, w - 80);
+                var items = new List<Txt> {
+                    new Txt(d.Get("t1", "সড়ক নির্মাণকাজ"), "black", s1, Color.White, w - 80,
+                        maxLines: 2, min: 44),
+                    new Txt(d.Get("t2", "পরিদর্শনে"), "black", s2, Yellow, w - 80,
+                        gap: 8, maxLines: 2, min: 44),
+                };
+                if (s3 > 0)
+                    items.Add(new Txt(d.Get("t3", "সংসদ সদস্য"), "black", s3, Color.White,
+                        w - 80, gap: 8, maxLines: 2, min: 44));
+                DrawBlock(g, w / 2f, photoH + 24, h - 108, items);
                 Rect(g, Footer, 0, h - 84, w, 84);
-                float size = 42;
-                while (size > 24 && Measure(g, d.OrgName, Fonts.Get("bold", size)) > w - 80) size -= 2;
-                TextC(g, w / 2f, h - 70, d.OrgName, "bold", size, Color.White, w - 40);
+                Rect(g, Gold, 0, h - 84, w, 3);
+                DrawLogo(g, d.Logo, 52, h - 42, 62);
+                TextC(g, w / 2f + 30, h - 70, d.OrgName, "bold", 42, Color.White,
+                    w - 170, 1.2f, 24, 1);
             }
             return bmp;
         }
@@ -695,25 +990,25 @@ namespace BanshkhaliJamaatStudio
                     if (d.Photo != null) PhotoBox(g, d, new RectangleF(0, 0, S, footH), "");
                     else FootagePlaceholder(g, new RectangleF(0, 0, S, footH));
                 }
-                string chip = d.Get("chip", "স্থান, তারিখ এখানে বসবে");
-                if (chip.Trim().Length > 0) {
-                    var f = Fonts.Get("bold", 34);
-                    float cw = Measure(g, chip, f);
-                    using (var p = Rounded(new RectangleF(24, 24, cw + 44, 68), 16))
-                    using (var b = new SolidBrush(Red)) g.FillPath(b, p);
-                    using (var b = new SolidBrush(Color.White))
-                        g.DrawString(chip, f, b, 46, 36, StringFormat.GenericTypographic);
-                }
+                DateChip(g, d, Red, 24, 24);
                 DrawLogo(g, d.Logo, S - 92, 92, 140, ring: Color.White);
                 Rect(g, Green, 0, footH, S, S - footH);
                 Rect(g, Gold, 0, footH, S, 6);
-                float y = footH + 44;
-                y = TextC(g, S / 2f, y, d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে,"), "xbold", 50, Color.White, 960);
-                y = TextC(g, S / 2f, y + 2, d.Get("quote2", "দ্বিতীয় লাইন এখানে বসবে”"), "xbold", 50, Color.White, 960);
-                y = TextC(g, S / 2f, y + 22, d.Get("name", "নাম এখানে বসবে"), "black", 48, Gold, 960);
-                TextC(g, S / 2f, y + 2, TitleLine(d), "semi", 32, Color.White, 1000);
-                using (var p = new Pen(Color.White, 2)) g.DrawLine(p, S / 2f - 320, S - 84, S / 2f + 320, S - 84);
-                TextC(g, S / 2f, S - 66, d.OrgName, "semi", 30, Color.FromArgb(210, 230, 218), 1000);
+                DrawBlock(g, S / 2f, footH + 22, S - 102, new List<Txt> {
+                    new Txt(d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে,"), "xbold", 50, Color.White, 960, maxLines: 2, min: 33),
+                    new Txt(d.Get("quote2", "দ্বিতীয় লাইন এখানে বসবে”"), "xbold", 50, Color.White, 960, gap: 2, maxLines: 2, min: 33),
+                    new Txt(d.Get("name", "নাম এখানে বসবে"), "black", 48, Gold, 960, gap: 20, maxLines: 1, min: 31),
+                    new Txt(TitleLine(d), "semi", 32, Color.White, 1000, gap: 4, maxLines: 2, min: 23),
+                });
+                using (var p = new Pen(Color.FromArgb(160, 255, 255, 255), 2)) {
+                    g.DrawLine(p, S / 2f - 320, S - 84, S / 2f - 16, S - 84);
+                    g.DrawLine(p, S / 2f + 16, S - 84, S / 2f + 320, S - 84);
+                }
+                using (var b = new SolidBrush(Gold))
+                    g.FillPolygon(b, new[] { new PointF(S / 2f, S - 93), new PointF(S / 2f + 9, S - 84),
+                        new PointF(S / 2f, S - 75), new PointF(S / 2f - 9, S - 84) });
+                TextC(g, S / 2f, S - 66, d.OrgName, "semi", 30,
+                    Color.FromArgb(210, 230, 218), 1000, 1.2f, 21, 1);
             }
             return bmp;
         }
@@ -724,22 +1019,25 @@ namespace BanshkhaliJamaatStudio
             var bmp = overlayOnly ? Canvas(VW, VH, Color.Transparent) : Canvas(VW, VH, Green);
             using (var g = G(bmp)) {
                 Rect(g, Green2, 0, 0, VW, 430);
-                DrawLogo(g, d.Logo, VW / 2f, 148, 258);
-                TextC(g, VW / 2f, 292, d.Get("headline", "ভিডিওর শিরোনাম এখানে বসবে"),
-                    "black", 58, Yellow, 980);
+                DrawLogo(g, d.Logo, VW / 2f, 140, 244);
+                TextC(g, VW / 2f, 282, d.Get("headline", "ভিডিওর শিরোনাম এখানে বসবে"),
+                    "black", 58, Yellow, 980, 1.22f, 36, 2);
                 if (!overlayOnly) {
                     if (d.Photo != null) PhotoBox(g, d, new RectangleF(0, 430, VW, 1080), "");
                     else FootagePlaceholder(g, new RectangleF(0, 430, VW, 1080));
                 }
                 Rect(g, Green, 0, 1510, VW, VH - 1510);
                 Rect(g, Gold, 0, 1510, VW, 6);
-                float y = 1560;
-                y = TextC(g, VW / 2f, y, d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে”"), "xbold", 52, Color.White, 960);
-                y = TextC(g, VW / 2f, y + 18, d.Get("name", "নাম এখানে বসবে"), "black", 50, Gold, 960);
-                TextC(g, VW / 2f, y + 2, TitleLine(d), "semi", 34, Color.White, 1000);
+                DrawBlock(g, VW / 2f, 1532, VH - 132, new List<Txt> {
+                    new Txt(d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে”"), "xbold", 52, Color.White, 960, maxLines: 2, min: 34),
+                    new Txt(d.Get("name", "নাম এখানে বসবে"), "black", 50, Gold, 960, gap: 18, maxLines: 1, min: 32),
+                    new Txt(TitleLine(d), "semi", 34, Color.White, 1000, gap: 4, maxLines: 2, min: 24),
+                });
                 Rect(g, Green2, 0, VH - 110, VW, 110);
-                TextC(g, VW / 2f, VH - 82, d.Get("date", "তারিখ এখানে বসবে") + "  ।  " + d.OrgName,
-                    "semi", 34, Color.FromArgb(210, 230, 218), 1020);
+                string dateText = BengaliDate.Display(d.Get("date", ""));
+                string foot = (dateText.Length > 0 ? dateText + "  ।  " : "") + d.OrgName;
+                TextC(g, VW / 2f, VH - 82, foot, "semi", 34,
+                    Color.FromArgb(210, 230, 218), 1020, 1.2f, 22, 1);
             }
             return bmp;
         }
@@ -756,13 +1054,19 @@ namespace BanshkhaliJamaatStudio
                         new PointF(TW, TH), new PointF(560, TH) });
                 using (var p = new Pen(Gold, 8)) g.DrawLine(p, 700, 0, 560, TH);
                 DrawLogo(g, d.Logo, TW - 96, 96, 150, ring: Color.White);
-                float cx = 950, y = 210;
-                y = TextC(g, cx, y, d.Get("t1", "ভিডিওর"), "black", 84, Color.White, 560);
-                y = TextC(g, cx, y, d.Get("t2", "শিরোনাম"), "black", 96, Yellow, 560);
-                y = TextC(g, cx, y, d.Get("t3", "এখানে বসবে"), "black", 72, Color.White, 560);
-                using (var p = Rounded(new RectangleF(cx - 190, y + 26, 380, 70), 14))
+                float cx = 950;
+                DrawBlock(g, cx, 196, 560, new List<Txt> {
+                    new Txt(d.Get("t1", "ভিডিওর"), "black", 84, Color.White, 560, maxLines: 2, min: 44),
+                    new Txt(d.Get("t2", "শিরোনাম"), "black", 96, Yellow, 560, gap: 4, maxLines: 2, min: 46),
+                    new Txt(d.Get("t3", "এখানে বসবে"), "black", 72, Color.White, 560, gap: 4, maxLines: 2, min: 42),
+                });
+                string badge = d.Get("badge", Orgs.Branch[d.Org]);
+                var bfit = ComputeFit(g, badge, "bold", 40, 26, 520, 1, 1.15f);
+                float bw = Measure(g, bfit.Lines[0], Fonts.Get("bold", bfit.Size)) + 56;
+                using (var p = Rounded(new RectangleF(cx - bw / 2, 584, bw, 72), 14))
                 using (var b = new SolidBrush(Red)) g.FillPath(b, p);
-                TextC(g, cx, y + 38, d.Get("badge", Orgs.Branch[d.Org]), "bold", 40, Color.White, 360);
+                TextC(g, cx, 584 + 36 - bfit.Size * 0.62f, badge, "bold", bfit.Size,
+                    Color.White, bw - 32, 1.15f, 26, 1);
             }
             return bmp;
         }
@@ -779,11 +1083,11 @@ namespace BanshkhaliJamaatStudio
                     for (int i = -TH; i < TW; i += 90) g.DrawLine(p, i, TH, i + TH, 0);
                 DrawLogo(g, d.Logo, TW / 2f, 330, 420, ring: Gold);
                 float y = 600;
-                y = TextC(g, TW / 2f, y, Orgs.MainLine[d.Org], "black", 104, Color.White, 1700);
-                y = TextC(g, TW / 2f, y + 8, Orgs.Branch[d.Org], "black", 84, Yellow, 1700);
-                using (var p = new Pen(Gold, 6)) g.DrawLine(p, TW / 2f - 220, y + 34, TW / 2f + 220, y + 34);
+                y = TextC(g, TW / 2f, y, Orgs.MainLine[d.Org], "black", 104, Color.White, 1700, 1.28f, 60, 1);
+                y = TextC(g, TW / 2f, y + 8, Orgs.Branch[d.Org], "black", 84, Yellow, 1700, 1.28f, 50, 1);
+                GoldRule(g, TW / 2f, y + 40, Gold);
                 TextC(g, TW / 2f, y + 72, d.Get("programme", "কর্মসূচির নাম এখানে বসবে"),
-                    "semi", 48, Color.FromArgb(215, 235, 224), 1600);
+                    "semi", 48, Color.FromArgb(215, 235, 224), 1600, 1.28f, 32, 2);
             }
             return bmp;
         }
@@ -795,46 +1099,76 @@ namespace BanshkhaliJamaatStudio
             using (var g = G(bmp)) {
                 Rect(g, Green, 0, 0, AW, 560);
                 DrawLogo(g, d.Logo, 330, 280, 420);
-                float y = 130;
-                y = TextC(g, 1450, y, Orgs.MainLine[d.Org], "black", 118, Color.White, 1750);
-                y = TextC(g, 1450, y + 10, Orgs.Branch[d.Org], "black", 96, Yellow, 1750);
-                TextC(g, 1450, y + 16, d.FooterPage, "semi", 46, Color.FromArgb(215, 235, 224), 1750);
+                DrawBlock(g, 1450, 104, 540, new List<Txt> {
+                    new Txt(Orgs.MainLine[d.Org], "black", 118, Color.White, 1750, maxLines: 1, min: 64),
+                    new Txt(Orgs.Branch[d.Org], "black", 96, Yellow, 1750, gap: 12, maxLines: 1, min: 56),
+                    new Txt(d.FooterPage, "semi", 46, Color.FromArgb(215, 235, 224), 1750,
+                        gap: 18, maxLines: 1, min: 30),
+                });
                 Rect(g, Gold, 0, 560, AW, 18);
-                y = 660;
-                var fSemi = Fonts.Get("semi", 52);
+                float y = 660;
+                // memo left / date right, shrink so they never collide
+                string memo = "স্মারক নং: " + d.Get("memo", "....................");
+                string dateText = BengaliDate.Display(d.Get("date", ""));
+                string rt = "তারিখ: " + (dateText.Length > 0 ? dateText : "....................");
+                float ms = 52;
+                while (ms > 30 && Measure(g, memo, Fonts.Get("semi", ms))
+                    + Measure(g, rt, Fonts.Get("semi", ms)) > AW - 520) ms -= 2;
+                var fSemi = Fonts.Get("semi", ms);
                 using (var b = new SolidBrush(Ink)) {
-                    g.DrawString("স্মারক নং: " + d.Get("memo", "...................."), fSemi, b, 200, y,
-                        StringFormat.GenericTypographic);
-                    string rt = "তারিখ: " + d.Get("date", "....................");
+                    string memoFit = TextFit.Ellipsize(memo, t => Measure(g, t, fSemi),
+                        AW - 520 - Measure(g, rt, fSemi));
+                    g.DrawString(memoFit, fSemi, b, 200, y, StringFormat.GenericTypographic);
                     g.DrawString(rt, fSemi, b, AW - 200 - Measure(g, rt, fSemi), y,
                         StringFormat.GenericTypographic);
                 }
                 y += 190;
-                y = TextC(g, AW / 2f, y, d.Get("headline", "বিজ্ঞপ্তি"), "black", 120, Green, 1200);
-                using (var p = new Pen(Red, 8)) g.DrawLine(p, AW / 2f - 260, y + 26, AW / 2f + 260, y + 26);
-                y += 110;
+                y = TextC(g, AW / 2f, y, d.Get("headline", "বিজ্ঞপ্তি"), "black", 120, Green,
+                    1400, 1.28f, 64, 1);
+                GoldRule(g, AW / 2f, y + 30, Red);
+                y += 104;
                 string subj = "বিষয়: " + d.Get("subject", "বিজ্ঞপ্তির বিষয় এখানে বসবে");
-                float ss = 64;
-                while (ss > 34 && Measure(g, subj, Fonts.Get("bold", ss)) > AW - 400) ss -= 2;
+                var sfit = ComputeFit(g, subj, "bold", 64, 38, AW - 400, 2, 1.3f);
+                var sf = Fonts.Get("bold", sfit.Size);
                 using (var b = new SolidBrush(Ink))
-                    g.DrawString(subj, Fonts.Get("bold", ss), b, 200, y, StringFormat.GenericTypographic);
-                y += 170;
-                y = TextL(g, 200, y, d.Get("body1",
+                    foreach (string line in sfit.Lines) {
+                        g.DrawString(line, sf, b, 200, y, StringFormat.GenericTypographic);
+                        y += sfit.Size * 1.3f;
+                    }
+                y += 80;
+                // body auto-fits above reserved signature block
+                float signTop = 2620;
+                string body = d.Get("body1",
                     "এখানে বিজ্ঞপ্তির মূল লেখা বসবে। সফটওয়্যারে এই জায়গায় আপনি নিজের লেখা লিখবেন, " +
-                    "লেখা অনুযায়ী লাইন আপনাআপনি সাজিয়ে যাবে।"), "reg", 58,
-                    Color.FromArgb(30, 30, 30), AW - 400, 1.55f);
-                string body2 = d.Get("body2", "");
-                if (body2.Trim().Length > 0)
-                    y = TextL(g, 200, y + 90, body2, "reg", 58, Color.FromArgb(30, 30, 30), AW - 400, 1.55f);
-                float sy = Math.Max(y + 160, 2660);
+                    "লেখা অনুযায়ী লাইন আপনাআপনি সাজিয়ে যাবে।");
+                string body2 = d.Get("body2", "").Trim();
+                if (body2.Length > 0) body = body + "\n\n" + body2;
+                float availH = signTop - y;
+                float bs = 58;
+                FitResult bfit = null;
+                while (bs > 40) {
+                    bfit = ComputeFit(g, body, "reg", bs, bs, AW - 400, 60, 1.55f);
+                    if (bfit.Height <= availH) break;
+                    bs -= 3;
+                }
+                int maxBodyLines = Math.Max(4, (int)(availH / (bs * 1.55f)));
+                bfit = ComputeFit(g, body, "reg", bs, bs, AW - 400, maxBodyLines, 1.55f);
+                var bf = Fonts.Get("reg", bs);
+                float by = y;
+                using (var b = new SolidBrush(Color.FromArgb(30, 30, 30)))
+                    foreach (string line in bfit.Lines) {
+                        g.DrawString(line, bf, b, 200, by, StringFormat.GenericTypographic);
+                        by += bs * 1.55f;
+                    }
+                float sy = signTop;
                 float sx = AW - 900;
                 using (var p = new Pen(Ink, 4)) g.DrawLine(p, sx, sy + 260, sx + 700, sy + 260);
-                TextC(g, sx + 350, sy + 286, d.Get("signname", "নাম এখানে বসবে"), "bold", 56, Ink, 700);
-                TextC(g, sx + 350, sy + 366, d.Get("signtitle", "আমীর"), "semi", 52, Ink, 700);
-                TextC(g, sx + 350, sy + 436, d.OrgName, "semi", 46, Grey, 760);
-                Rect(g, Footer, 0, AH - 170, AW, 170);
-                TextC(g, AW / 2f, AH - 122, d.OrgName + "   ।   " + d.FooterPage,
-                    "semi", 50, Color.White, AW - 200);
+                DrawBlock(g, sx + 350, sy + 282, AH - 200, new List<Txt> {
+                    new Txt(d.Get("signname", "নাম এখানে বসবে"), "bold", 56, Ink, 700, maxLines: 1, min: 34),
+                    new Txt(d.Get("signtitle", "আমীর"), "semi", 52, Ink, 700, gap: 8, maxLines: 2, min: 32),
+                    new Txt(d.OrgName, "semi", 46, Grey, 760, gap: 6, maxLines: 2, min: 30),
+                });
+                FooterStrip(g, d, AW, AH, 170);
             }
             return bmp;
         }

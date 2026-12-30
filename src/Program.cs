@@ -40,6 +40,9 @@ namespace BanshkhaliJamaatStudio
         TypeDef _type;
         readonly Dictionary<string, TextBox> _boxes = new Dictionary<string, TextBox>();
         readonly Dictionary<string, ComboBox> _titleCombos = new Dictionary<string, ComboBox>();
+        readonly Dictionary<string, DateTimePicker> _datePickers =
+            new Dictionary<string, DateTimePicker>();
+        bool _titleTouched;
         PictureBox _preview;
         Image _photo;
         string _photoPath = "";
@@ -158,7 +161,7 @@ namespace BanshkhaliJamaatStudio
         void ClearContent()
         {
             _type = null;
-            _boxes.Clear(); _titleCombos.Clear();
+            _boxes.Clear(); _titleCombos.Clear(); _datePickers.Clear();
             _content.Controls.Clear();
         }
         Label Heading(string text, int y)

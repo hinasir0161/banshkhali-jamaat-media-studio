@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.2.0";
+        public const string Version = "0.3.0";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -220,10 +220,75 @@ namespace BanshkhaliJamaatStudio
     // ---------- design catalog (v0.2.0 square-first) ----------
     public class FieldDef
     {
-        public string Key, Label, Default;
-        public bool Multiline, IsTitle;
+        public string Key, Label, Default, Hint = "";
+        public bool Multiline, IsTitle, IsDate;
+        public int MaxLen; // 0 = no hard cap (renderer still auto-fits)
         public FieldDef(string k, string l, string def = "", bool multi = false, bool title = false)
         { Key = k; Label = l; Default = def; Multiline = multi; IsTitle = title; }
+    }
+
+    /* Bengali date formatting for the calendar date picker (v0.3.0).
+       Stored in project fields as ISO yyyy-MM-dd; displayed Bengali. */
+    public static class BengaliDate
+    {
+        static readonly string[] Months = { "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল",
+            "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর" };
+        static readonly string[] Weekdays = { "রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার",
+            "বৃহস্পতিবার", "শুক্রবার", "শনিবার" }; // index = (int)DayOfWeek
+        public static string Digits(string s)
+        {
+            if (s == null) return "";
+            var sb = new StringBuilder();
+            foreach (char c in s)
+                sb.Append(c >= '0' && c <= '9' ? (char)('\u09E6' + (c - '0')) : c);
+            return sb.ToString();
+        }
+        public static string Format(DateTime dt)
+        {
+            return Weekdays[(int)dt.DayOfWeek] + ", " + Digits(dt.Day.ToString()) + " "
+                + Months[dt.Month - 1] + " " + Digits(dt.Year.ToString());
+        }
+        public static string ToIso(DateTime dt)
+        { return dt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture); }
+        public static bool TryParseIso(string s, out DateTime dt)
+        {
+            return DateTime.TryParseExact((s ?? "").Trim(), "yyyy-MM-dd",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out dt);
+        }
+        /* Field value -> display text. ISO becomes Bengali; free text
+           (old projects) passes through unchanged; empty stays empty. */
+        public static string Display(string fieldValue)
+        {
+            if (string.IsNullOrEmpty(fieldValue) || fieldValue.Trim().Length == 0) return "";
+            DateTime dt;
+            return TryParseIso(fieldValue, out dt) ? Format(dt) : fieldValue.Trim();
+        }
+    }
+
+    /* Pure auto-fit helpers (testable headlessly; Render.cs supplies
+       real GDI+ measurement). */
+    public static class TextFit
+    {
+        /* Largest size in [minSize..startSize] (step 2) whose wrapped line
+           count fits maxLines; minSize if none fits. */
+        public static float ChooseSize(Func<float, int> lineCountAtSize,
+            float startSize, float minSize, int maxLines)
+        {
+            for (float size = startSize; size > minSize; size -= 2)
+                if (lineCountAtSize(size) <= maxLines) return size;
+            return minSize;
+        }
+        /* Trim text with … until measure(text) <= maxWidth. */
+        public static string Ellipsize(string text, Func<string, float> measure, float maxWidth)
+        {
+            if (text == null) return "";
+            if (measure(text) <= maxWidth) return text;
+            string t = text.TrimEnd();
+            while (t.Length > 1 && measure(t + "…") > maxWidth)
+                t = t.Substring(0, t.Length - 1).TrimEnd();
+            return t + "…";
+        }
     }
     public class TypeDef
     {
@@ -239,7 +304,8 @@ namespace BanshkhaliJamaatStudio
         static FieldDef[] NewsFields(string kicker, string h1, string h2, string sub, string h3 = null)
         {
             var list = new List<FieldDef> {
-                new FieldDef("chip", "তারিখ/স্থান (লাল চিপ)", "বাঁশখালী, তারিখ এখানে বসবে"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী"),
                 new FieldDef("kicker", "ক্যাটাগরি লেবেল", kicker),
                 new FieldDef("h1", "শিরোনাম লাইন ১", h1),
                 new FieldDef("h2", "শিরোনাম লাইন ২ (বড়/রঙিন)", h2) };
@@ -326,13 +392,14 @@ namespace BanshkhaliJamaatStudio
                     "নাম এখানে বসবে  ।  দীর্ঘদিনের অবদানের জন্য কৃতজ্ঞতা (নমুনা লেখা)")),
             // কার্ড (7 square)
             new TypeDef("programme", "কর্মসূচি কার্ড", "card", "কার্ড",
-                new FieldDef("chip", "তারিখ (লাল চিপ)", "তারিখ এখানে বসবে"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
                 new FieldDef("title1", "শিরোনাম (প্রথম লাইন)", "কর্মসূচির শিরোনাম"),
                 new FieldDef("title2", "শিরোনাম (হলুদ বড় লাইন)", "এখানে বসবে"),
-                new FieldDef("datetime", "সময়", "সময় এখানে বসবে"),
+                new FieldDef("time", "সময়", "বিকাল ৩টা"),
                 new FieldDef("place", "স্থান", "স্থানের নাম এখানে বসবে")),
             new TypeDef("quote", "বক্তব্য কার্ড", "card", "কার্ড",
-                new FieldDef("chip", "স্থান, তারিখ (লাল চিপ)", "বাঁশখালী, তারিখ এখানে বসবে"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী"),
                 new FieldDef("quote1", "উক্তি (প্রথম লাইন)", "“বক্তব্যের মূল উক্তি এখানে বসবে,"),
                 new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
@@ -358,7 +425,8 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("programme", "কর্মসূচির নাম", "কর্মসূচির নাম এখানে বসবে"),
                 new FieldDef("chief", "প্রধান অতিথি", "নাম এখানে বসবে"),
                 new FieldDef("chair", "সভাপতি", "নাম এখানে বসবে"),
-                new FieldDef("datetime", "তারিখ ও সময়", "তারিখ, সময় এখানে বসবে"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("time", "সময়", "বিকাল ৩টা"),
                 new FieldDef("place", "স্থান", "স্থানের নাম এখানে বসবে"),
                 new FieldDef("note", "নিচের লাইন",
                     "উপস্থিতির অনুরোধসহ আমন্ত্রণ জানানো হলো (নমুনা লেখা)")) { HasPhoto = false },
@@ -391,17 +459,18 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
-                new FieldDef("chip", "স্থান, তারিখ (লাল চিপ)", "স্থান, তারিখ এখানে বসবে")),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")),
             new TypeDef("video-vertical", "ভিডিও রিলস (৯:১৬)", "video", "ভিডিও",
                 new FieldDef("headline", "শিরোনাম", "ভিডিওর শিরোনাম এখানে বসবে"),
                 new FieldDef("quote1", "উক্তি", "“বক্তব্যের মূল উক্তি এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
-                new FieldDef("date", "তারিখ", "তারিখ এখানে বসবে")),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")),
             // বিজ্ঞপ্তি
             new TypeDef("notice", "A4 বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
                 new FieldDef("memo", "স্মারক নং"),
-                new FieldDef("date", "তারিখ"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
                 new FieldDef("headline", "শিরোনাম", "বিজ্ঞপ্তি"),
                 new FieldDef("subject", "বিষয়", "বিজ্ঞপ্তির বিষয় এখানে বসবে"),
                 new FieldDef("body1", "মূল লেখা (প্রথম অনুচ্ছেদ)",
@@ -411,6 +480,75 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("signname", "স্বাক্ষরকারীর নাম", "নাম এখানে বসবে"),
                 new FieldDef("signtitle", "স্বাক্ষরকারীর পদবি", title: true)) { HasPhoto = false },
         };
+
+
+        /* v0.3.0: per-field character limits, Bengali hints with examples,
+           and date-picker flags (audit table). */
+        static Catalog()
+        {
+            foreach (var t in Types) foreach (var f in t.Fields) ApplyMeta(t, f);
+        }
+        static void ApplyMeta(TypeDef t, FieldDef f)
+        {
+            if (f.Key == "date") {
+                f.IsDate = true;
+                f.Hint = "আজকের তারিখ নিজে থেকে বসেছে; বদলাতে ক্যালেন্ডারে ক্লিক করুন।";
+                return;
+            }
+            if (f.IsTitle) {
+                f.MaxLen = 60;
+                f.Hint = "ড্রপডাউন থেকে পদবি বাছুন; নাম বসানো থাকলে নিজে থেকে চলে আসবে।";
+                return;
+            }
+            switch (f.Key) {
+                case "chip":
+                    f.MaxLen = 40; f.Hint = "ছোট করে লিখুন, যেমন: বাঁশখালী"; break;
+                case "place":
+                    f.MaxLen = 40; f.Hint = "স্থানের নাম লিখুন, যেমন: বাঁশখালী পৌরসভা মিলনায়তন"; break;
+                case "time":
+                    f.MaxLen = 30; f.Hint = "সময় লিখুন, যেমন: বিকাল ৩টা"; break;
+                case "kicker":
+                    f.MaxLen = 24; f.Hint = "ক্যাটাগরির ছোট নাম, যেমন: সংবাদ / পরিদর্শন"; break;
+                case "h1": case "h3": case "title1":
+                    f.MaxLen = 34; f.Hint = "এক লাইনে ছোট শিরোনাম, যেমন: বাঁশখালীতে সড়ক নির্মাণকাজ"; break;
+                case "h2": case "title2":
+                    f.MaxLen = 34; f.Hint = "বড় রঙিন লাইন, যেমন: পরিদর্শন করলেন"; break;
+                case "headline":
+                    f.MaxLen = 34; f.Hint = "বড় শিরোনাম ছোট রাখুন, যেমন: অভিনন্দন / ঈদ মোবারক"; break;
+                case "sub":
+                    f.MaxLen = 70; f.Hint = "নিচের ছোট লাইন, যেমন: প্রধান অতিথি: নাম এখানে বসবে"; break;
+                case "name": case "signname": case "deceased": case "chief": case "chair":
+                    f.MaxLen = 40; f.Hint = "পুরো নাম লিখুন, যেমন: মাওলানা মুহাম্মদ আবদুর রহমান"; break;
+                case "quote1": case "quote2":
+                    f.MaxLen = 60; f.Hint = "উক্তির এক লাইন, যেমন: জনগণের সেবাই আমাদের অঙ্গীকার"; break;
+                case "programme":
+                    f.MaxLen = 45; f.Hint = "কর্মসূচির নাম, যেমন: বার্ষিক কর্মী সম্মেলন ২০২৭"; break;
+                case "occasion":
+                    f.MaxLen = 40; f.Hint = "উপলক্ষ লিখুন, যেমন: পবিত্র ঈদুল ফিতর উপলক্ষে"; break;
+                case "dua":
+                    f.MaxLen = 120; f.Hint = "দোয়ার লাইন, যেমন: আল্লাহ মরহুমকে জান্নাত নসিব করুন। আমীন।"; break;
+                case "note":
+                    f.MaxLen = 70; f.Hint = "নিচের অনুরোধের লাইন ছোট করে লিখুন।"; break;
+                case "session":
+                    f.MaxLen = 40; f.Hint = "সেশন লিখুন, যেমন: ২০২৭-২০২৮ সেশন"; break;
+                case "rows":
+                    f.MaxLen = 900; f.Hint = "প্রতি লাইনে একজন: নাম — পদবি। সর্বোচ্চ ১২ জন।"; break;
+                case "t1": case "t2": case "t3":
+                    f.MaxLen = 22; f.Hint = "থাম্বনেইলের বড় লেখা, প্রতি লাইনে অল্প শব্দ, যেমন: সড়ক নির্মাণকাজ"; break;
+                case "badge":
+                    f.MaxLen = 24; f.Hint = "লাল ব্যাজের ছোট লেখা, যেমন: বাঁশখালী পৌরসভা"; break;
+                case "memo":
+                    f.MaxLen = 30; f.Hint = "স্মারক নম্বর লিখুন, যেমন: বাঁশ/পৌর/২০২৬/১২"; break;
+                case "subject":
+                    f.MaxLen = 80; f.Hint = "বিজ্ঞপ্তির বিষয় এক লাইনে লিখুন।"; break;
+                case "body1":
+                    f.MaxLen = 1200; f.Hint = "মূল লেখা লিখুন; বেশি লম্বা হলে ফন্ট নিজে ছোট হবে।"; break;
+                case "body2":
+                    f.MaxLen = 600; f.Hint = "দ্বিতীয় অনুচ্ছেদ (না থাকলে খালি রাখুন)।"; break;
+                default:
+                    f.MaxLen = 60; f.Hint = "ছোট করে লিখুন, ডিজাইনে নিজে থেকে মানিয়ে যাবে।"; break;
+            }
+        }
 
         /* v0.1.x landscape project ids -> v0.2.0 square equivalents. */
         public static string MapOldId(string id)

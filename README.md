@@ -6,6 +6,14 @@ Bangladesh Jamaat-e-Islami style, for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.3.0 (professional finishing): universal auto-fit text
+(font shrinks/wraps/ellipsizes inside its box; panel blocks measured
+footer-safe and vertically centred), per-field character limits with
+counters + Bengali hints/examples, calendar date picker (default today,
+Bengali display, ISO stored in projects; old free-text chip projects
+still open), date+place chip with pin icon, footer logo+Facebook icon,
+committee serial numbers + পদবি pills (max 12), invitation icons +
+auto-height rows, camera placeholder + no-photo export warning.
 Version 0.2.0 (square-first): organisation switcher, settings (per-org
 logo, Facebook Page name/link, save folder, default size), পদবি dropdown
 (full title lists seeded from online committees, সদস্য last; names/photos
