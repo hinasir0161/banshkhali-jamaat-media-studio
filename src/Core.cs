@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.5.0";
+        public const string Version = "0.5.1";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -768,12 +768,30 @@ namespace BanshkhaliJamaatStudio
                 return m;
             }
         }
+        /* Cache-busting: raw.githubusercontent/CDN and WinINet can serve a
+           stale manifest, making update check wrongly say "latest"
+           (seen on user PC v0.4.0 vs manifest v0.5.0). Unique query +
+           no-cache headers force a fresh copy every check. */
+        public static string CacheBustUrl(string url)
+        {
+            string sep = url.Contains("?") ? "&" : "?";
+            return url + sep + "t=" +
+                DateTime.UtcNow.Ticks.ToString(
+                    System.Globalization.CultureInfo.InvariantCulture);
+        }
+        public static void SetNoCacheHeaders(WebClient wc)
+        {
+            wc.Headers[HttpRequestHeader.UserAgent] =
+                "BanshkhaliJamaatMediaStudio/" + AppInfo.Version;
+            wc.Headers[HttpRequestHeader.CacheControl] = "no-cache, no-store";
+            wc.Headers[HttpRequestHeader.Pragma] = "no-cache";
+        }
         public static UpdateManifest FetchManifest(string url)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             using (var wc = new WebClient()) {
-                wc.Headers[HttpRequestHeader.UserAgent] = "BanshkhaliJamaatMediaStudio/" + AppInfo.Version;
-                string json = wc.DownloadString(url);
+                SetNoCacheHeaders(wc);
+                string json = wc.DownloadString(CacheBustUrl(url));
                 return ParseManifest(json);
             }
         }

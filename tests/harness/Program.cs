@@ -152,7 +152,8 @@ class Harness
 
 
         // v0.2.0 catalog: 30 square designs + landscape thumb/title + video + notice
-        Check("version 0.5.0", AppInfo.Version == "0.5.0");
+        Check("version 0.5.1", AppInfo.Version == "0.5.1");
+        Check("cache-bust url", UpdateCore.CacheBustUrl("https://x/update.json").StartsWith("https://x/update.json?t=") && UpdateCore.CacheBustUrl("https://x/u?a=1").Contains("&t="));
         Check("catalog total 52", Catalog.Types.Length == 52);
         int news=0, prog=0, card=0, thumb=0, video=0, notice=0;
         var ids = new HashSet<string>();

@@ -114,7 +114,7 @@ namespace BanshkhaliJamaatStudio
                 Location = new Point(24, y), AutoSize = true,
                 Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = Renderer.Green2
             };
-            _content.Controls.Add(th); y += 34;
+            _content.Controls.Add(th); y += 62;
             var list = new ListBox { Location = new Point(24, y), Width = 300, Height = 220 };
             foreach (var entry in _titles.ForOrg(_org)) list.Items.Add(entry.Title);
             _content.Controls.Add(list);
@@ -204,7 +204,8 @@ namespace BanshkhaliJamaatStudio
                     var manifest = UpdateCore.FetchManifest(url);
                     if (UpdateCore.CompareVersions(manifest.version, AppInfo.Version) <= 0) {
                         BeginInvoke((Action)(() =>
-                            status.Text = "আপনার সংস্করণই সর্বশেষ (v" + AppInfo.Version + ")।"));
+                            status.Text = "আপনার সংস্করণই সর্বশেষ (v" + AppInfo.Version +
+                                ") — সার্ভারে v" + manifest.version + "।"));
                         return;
                     }
                     BeginInvoke((Action)(() => {
@@ -232,8 +233,10 @@ namespace BanshkhaliJamaatStudio
                     string tmpZip = Path.Combine(Path.GetTempPath(),
                         "bj-update-" + manifest.version + ".zip");
                     ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                    using (var wc = new WebClient())
-                        wc.DownloadFile(manifest.zipUrl, tmpZip);
+                    using (var wc = new WebClient()) {
+                        UpdateCore.SetNoCacheHeaders(wc);
+                        wc.DownloadFile(UpdateCore.CacheBustUrl(manifest.zipUrl), tmpZip);
+                    }
                     if (!UpdateCore.VerifySha256(tmpZip, manifest.sha256))
                         throw new InvalidDataException("ডাউনলোড করা ফাইল যাচাই হয়নি (SHA-256 মেলেনি)।");
                     string staging = Path.Combine(Path.GetTempPath(), "bj-update-staging");

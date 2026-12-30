@@ -6,7 +6,7 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
-Version 0.5.0 (professional design system): all 52 makers redesigned —
+Version 0.5.1 (professional design system): all 52 makers redesigned —
 full-bleed graded photo + gradient scrim, editorial left alignment on a
 64px grid (centre only ceremonial), kicker + gold rule, restrained
 deep-green #0A3D2A / paper #F7F4EC / muted-gold #C6A15B palette, red
