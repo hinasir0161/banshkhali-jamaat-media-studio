@@ -141,7 +141,7 @@ namespace BanshkhaliJamaatStudio
                 TextAlign = ContentAlignment.MiddleCenter
             };
             _orgLabel = new Label {
-                Dock = DockStyle.Top, Height = 30, ForeColor = Renderer.Yellow,
+                Dock = DockStyle.Top, Height = 30, ForeColor = Renderer.Gold,
                 Font = new Font("Segoe UI", 9.5f), TextAlign = ContentAlignment.MiddleCenter
             };
             _orgCombo = new ComboBox {
@@ -162,7 +162,7 @@ namespace BanshkhaliJamaatStudio
             };
             _nav.Controls.Add(version);
             _nav.Controls.Add(NavButton("⚙  Settings", (s, e) => ShowSettings()));
-            _nav.Controls.Add(NavButton("📄  A4 বিজ্ঞপ্তি", (s, e) => BuildMaker(Catalog.ById("notice"))));
+            _nav.Controls.Add(NavButton("📄  A4 বিজ্ঞপ্তি", (s, e) => BuildMaker(Catalog.ById("notice-meeting"))));
             _nav.Controls.Add(NavButton("🎬  ভিডিও", (s, e) => BuildMaker(Catalog.ById("video-square"))));
             _nav.Controls.Add(NavButton("🖼  ফটোকার্ড", (s, e) => BuildMaker(Catalog.ById("programme"))));
             _nav.Controls.Add(NavButton("🏠  হোম", (s, e) => ShowHome()));

@@ -152,8 +152,8 @@ class Harness
 
 
         // v0.2.0 catalog: 30 square designs + landscape thumb/title + video + notice
-        Check("version 0.4.0", AppInfo.Version == "0.4.0");
-        Check("catalog total 45", Catalog.Types.Length == 45);
+        Check("version 0.5.0", AppInfo.Version == "0.5.0");
+        Check("catalog total 52", Catalog.Types.Length == 52);
         int news=0, prog=0, card=0, thumb=0, video=0, notice=0;
         var ids = new HashSet<string>();
         bool defaultsOk = true;
@@ -164,9 +164,9 @@ class Harness
             else if (t.Group=="ভিডিও") video++; else if (t.Group=="বিজ্ঞপ্তি") notice++;
             foreach (var fd in t.Fields) if (fd.Key.Length==0 || fd.Label.Length==0) defaultsOk=false;
         }
-        Check("groups 10/10/7/5/12/1", news==10 && prog==10 && card==7 && thumb==5 && video==12 && notice==1);
+        Check("groups 10/10/7/5/12/8", news==10 && prog==10 && card==7 && thumb==5 && video==12 && notice==8);
         Check("30 square designs", news+prog+card+3 == 30);
-        Check("unique ids", ids.Count == 45);
+        Check("unique ids", ids.Count == 52);
         Check("field keys/labels present", defaultsOk);
         Check("thumbnails 4 sizes present", ids.Contains("thumbnail") && ids.Contains("thumbnail-square")
             && ids.Contains("thumbnail-portrait") && ids.Contains("thumbnail-reels"));
@@ -216,8 +216,8 @@ class Harness
             if (fd.Hint == null || fd.Hint.Length == 0) allMeta = false;
         }
         Check("all fields have limit+hint or date", allMeta);
-        Check("date picker fields present (news20+cards3+video12+notice)",
-            dateFields == 36);
+        Check("date picker fields present (news20+cards3+video12+notices8)",
+            dateFields == 43);
         int hLimit = 0, nameLimit = 0, chipLimit = 0, bodyLimit = 0, thumbLimit = 0;
         foreach (var fd in Catalog.ById("news").Fields) {
             if (fd.Key == "h1") hLimit = fd.MaxLen;
@@ -227,7 +227,7 @@ class Harness
             if (fd.Key == "chip") chipLimit = fd.MaxLen;
             if (fd.Key == "t1") thumbLimit = fd.MaxLen;
         }
-        foreach (var fd in Catalog.ById("notice").Fields)
+        foreach (var fd in Catalog.ById("notice-meeting").Fields)
             if (fd.Key == "body1") bodyLimit = fd.MaxLen;
         Check("audit limits 34/40/40/22/1200", hLimit == 34 && nameLimit == 40
             && chipLimit == 40 && thumbLimit == 22 && bodyLimit == 1200);
@@ -340,6 +340,35 @@ class Harness
         Check("clips+options roundtrip", vp2.Clips != null && vp2.Clips.Count == 2
             && vp2.Clips[1].Mute && vp2.VideoOptions.Quality == 2
             && vp2.VideoOptions.LogoPos == 1);
+
+        // ---- v0.5.0 professional system + 8 notices ----
+        string[] noticeIds = { "notice-meeting","notice-urgent","notice-press",
+            "notice-condolence","notice-programme","notice-janaza","notice-order",
+            "notice-invitation" };
+        bool noticesOk = true;
+        foreach (string nid in noticeIds) {
+            var nt = Catalog.ById(nid);
+            if (nt.Id != nid || nt.Module != "notice" || nt.Group != "বিজ্ঞপ্তি") noticesOk = false;
+            bool hasMemo=false, hasDate=false, hasSubject=false, hasBody=false, hasSign=false;
+            foreach (var fd in nt.Fields) {
+                if (fd.Key=="memo") hasMemo=true;
+                if (fd.Key=="date" && fd.IsDate) hasDate=true;
+                if (fd.Key=="subject") hasSubject=true;
+                if (fd.Key=="body1" && fd.MaxLen==1200) hasBody=true;
+                if (fd.Key=="signtitle" && fd.IsTitle) hasSign=true;
+            }
+            if (!(hasMemo && hasDate && hasSubject && hasBody && hasSign)) noticesOk = false;
+        }
+        Check("8 notice categories with letterhead fields", noticesOk);
+        Check("old notice id maps to meeting", Catalog.MapOldId("notice")=="notice-meeting"
+            && Catalog.ById("notice").Id=="notice-meeting");
+        var oldNotice = new ProjectData { Type = "notice", Module = "notice" };
+        oldNotice.Fields["headline"] = "বিজ্ঞপ্তি";
+        string onPath = Path.Combine(dir, "oldnotice.bjstudio");
+        JsonStore.Save(onPath, oldNotice);
+        var onLoaded = JsonStore.Load<ProjectData>(onPath);
+        Check("old notice project loads + maps", onLoaded != null
+            && Catalog.ById(onLoaded.Type).Module == "notice");
 
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {

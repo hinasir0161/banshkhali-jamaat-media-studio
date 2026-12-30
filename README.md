@@ -1,11 +1,22 @@
 # Banshkhali Jamaat Media Studio
 
 Portable Windows PC software (C# WinForms, .NET Framework 4.8, x86) for
-ready-made photo/video/notice designs in the central official
-Bangladesh Jamaat-e-Islami style, for three organisations:
+ready-made photo/video/notice designs in a professional editorial
+style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.5.0 (professional design system): all 52 makers redesigned —
+full-bleed graded photo + gradient scrim, editorial left alignment on a
+64px grid (centre only ceremonial), kicker + gold rule, restrained
+deep-green #0A3D2A / paper #F7F4EC / muted-gold #C6A15B palette, red
+only live/urgent, fine rules instead of pills, hairline footers, exact
+logo small on white disc with fine gold ring. Notices expanded from 1
+to 8 categories (সভা নোটিশ, জরুরি বিজ্ঞপ্তি, প্রেস বিজ্ঞপ্তি, শোক
+বিজ্ঞপ্তি, কর্মসূচি বিজ্ঞপ্তি, জানাজা ও দোয়া বিজ্ঞপ্তি, অফিস আদেশ,
+আমন্ত্রণপত্র) on a shared letterhead system. Auto-fit, limits, hints,
+date picker, titles, animation, multi-clip, preview and ETA unchanged.
+Old projects (incl. single-notice) still open.
 Version 0.4.0 (video overhaul): 12 video designs (square panel, reels,
 16:9 package with animated title card/lower-third/outro, 16:9 news +
 ticker, square/reels news, speech/quote, live frame, press briefing +

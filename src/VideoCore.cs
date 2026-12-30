@@ -287,7 +287,7 @@ namespace BanshkhaliJamaatStudio
                       + ":force_original_aspect_ratio=increase,crop=" + spec.FootW + ":" + spec.FootH
                     : "scale=" + spec.FootW + ":" + spec.FootH
                       + ":force_original_aspect_ratio=decrease,pad=" + spec.FootW + ":" + spec.FootH
-                      + ":(ow-iw)/2:(oh-ih)/2:color=0x041E11";
+                      + ":(ow-iw)/2:(oh-ih)/2:color=0x072C1E";
                 f.Add("[" + clipInput[i] + ":v]" + rot + fit
                     + ",fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v" + i + "]");
                 if (c.HasAudio)
@@ -303,7 +303,7 @@ namespace BanshkhaliJamaatStudio
             f.Add(concatIn + "concat=n=" + plan.Clips.Count + ":v=1:a=1[catv][cata]");
 
             double mainDur = Math.Max(0.1, plan.MainDuration);
-            f.Add("color=c=0x041E11:s=" + spec.W + "x" + spec.H + ":r=30:d=" + N(mainDur) + "[bg]");
+            f.Add("color=c=0x072C1E:s=" + spec.W + "x" + spec.H + ":r=30:d=" + N(mainDur) + "[bg]");
             f.Add("[bg][catv]overlay=" + spec.FootX + ":" + spec.FootY + ":shortest=1[base0]");
             string cur = "base0"; int step = 0;
             foreach (var l in plan.Layers) {
@@ -389,7 +389,7 @@ namespace BanshkhaliJamaatStudio
             string textKind, string logoKind, double dur, VideoSpec spec, string outLabel)
         {
             var parts = new List<string>();
-            parts.Add("color=c=0x041E11:s=" + spec.W + "x" + spec.H + ":r=30:d=" + N(dur)
+            parts.Add("color=c=0x072C1E:s=" + spec.W + "x" + spec.H + ":r=30:d=" + N(dur)
                 + "[" + outLabel + "bg]");
             string cur = outLabel + "bg";
             LayerFile text = null, logo = null;

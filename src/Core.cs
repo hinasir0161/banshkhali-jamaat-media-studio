@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.4.0";
+        public const string Version = "0.5.0";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -305,10 +305,10 @@ namespace BanshkhaliJamaatStudio
         {
             var list = new List<FieldDef> {
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী"),
+                new FieldDef("place", "স্থান", "বাঁশখালী"),
                 new FieldDef("kicker", "ক্যাটাগরি লেবেল", kicker),
                 new FieldDef("h1", "শিরোনাম লাইন ১", h1),
-                new FieldDef("h2", "শিরোনাম লাইন ২ (বড়/রঙিন)", h2) };
+                new FieldDef("h2", "শিরোনাম লাইন ২", h2) };
             if (h3 != null) list.Add(new FieldDef("h3", "শিরোনাম লাইন ৩", h3));
             list.Add(new FieldDef("sub", "নিচের লাইন", sub));
             list.Add(new FieldDef("name", "নাম (ঐচ্ছিক, বসালে কার্ডে দেখাবে)"));
@@ -318,10 +318,24 @@ namespace BanshkhaliJamaatStudio
         static FieldDef[] ThumbFields(string t2 = "পরিদর্শনে", string t3 = "সংসদ সদস্য")
         {
             return new[] {
-                new FieldDef("chip", "লাল চিপের লেখা", "বাঁশখালী"),
+                new FieldDef("chip", "স্থান / লেবেল", "বাঁশখালী"),
                 new FieldDef("t1", "শিরোনাম লাইন ১", "সড়ক নির্মাণকাজ"),
-                new FieldDef("t2", "শিরোনাম লাইন ২ (হলুদ)", t2),
+                new FieldDef("t2", "শিরোনাম লাইন ২", t2),
                 new FieldDef("t3", "শিরোনাম লাইন ৩", t3) };
+        }
+
+
+        static FieldDef[] NoticeFields(string headline, string subject, string body1, string body2 = "")
+        {
+            return new[] {
+                new FieldDef("memo", "স্মারক নং", "বাঁশ/পৌর/২০২৭/০১"),
+                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
+                new FieldDef("headline", "শিরোনাম", headline),
+                new FieldDef("subject", "বিষয়", subject),
+                new FieldDef("body1", "মূল লেখা (প্রথম অনুচ্ছেদ)", body1, multi: true),
+                new FieldDef("body2", "দ্বিতীয় অনুচ্ছেদ", body2, multi: true),
+                new FieldDef("signname", "স্বাক্ষরকারীর নাম", "নাম এখানে বসবে"),
+                new FieldDef("signtitle", "স্বাক্ষরকারীর পদবি", title: true) };
         }
 
         public static readonly string[] Groups =
@@ -399,11 +413,11 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("place", "স্থান", "স্থানের নাম এখানে বসবে")),
             new TypeDef("quote", "বক্তব্য কার্ড", "card", "কার্ড",
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী"),
+                new FieldDef("place", "স্থান", "বাঁশখালী"),
                 new FieldDef("quote1", "উক্তি (প্রথম লাইন)", "“বক্তব্যের মূল উক্তি এখানে বসবে,"),
                 new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
-                new FieldDef("title", "পদবি", title: true)),
+                new FieldDef("title", "পদবি", title: true)) { HasPhoto = false },
             new TypeDef("condolence", "শোক বার্তা", "card", "কার্ড",
                 new FieldDef("deceased", "মরহুমের নাম", "নাম এখানে বসবে"),
                 new FieldDef("dua", "দোয়ার লাইন",
@@ -414,7 +428,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("headline", "শিরোনাম", "অভিনন্দন"),
                 new FieldDef("sub", "শুভেচ্ছা লাইন", "নতুন দায়িত্ব পাওয়ায় আন্তরিক শুভেচ্ছা"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
-                new FieldDef("title", "পদবি", title: true)),
+                new FieldDef("title", "পদবি", title: true)) { HasPhoto = false },
             new TypeDef("greetings", "শুভেচ্ছা কার্ড", "card", "কার্ড",
                 new FieldDef("occasion", "উপলক্ষ", "পবিত্র ঈদুল ফিতর উপলক্ষে"),
                 new FieldDef("headline", "বড় শিরোনাম", "ঈদ মোবারক"),
@@ -441,9 +455,9 @@ namespace BanshkhaliJamaatStudio
             // থাম্বনেইল (4 sizes)
             new TypeDef("thumbnail", "থাম্বনেইল ল্যান্ডস্কেপ ১২৮০×৭২০", "card", "থাম্বনেইল",
                 new FieldDef("t1", "শিরোনাম লাইন ১", "ভিডিওর"),
-                new FieldDef("t2", "শিরোনাম লাইন ২ (হলুদ)", "শিরোনাম"),
+                new FieldDef("t2", "শিরোনাম লাইন ২", "শিরোনাম"),
                 new FieldDef("t3", "শিরোনাম লাইন ৩", "এখানে বসবে"),
-                new FieldDef("badge", "লাল ব্যাজের লেখা")),
+                new FieldDef("badge", "নিচের লেবেল")),
             new TypeDef("thumbnail-square", "থাম্বনেইল বর্গ ১০৮০×১০৮০", "card", "থাম্বনেইল",
                 ThumbFields("পরিদর্শনে সংসদ সদস্য", "")),
             new TypeDef("thumbnail-portrait", "থাম্বনেইল পোর্ট্রেট ১০৮০×১৩৫০", "card", "থাম্বনেইল",
@@ -460,7 +474,7 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-vertical", "ভিডিও রিলস (৯:১৬)", "video", "ভিডিও",
                 new FieldDef("headline", "শিরোনাম", "ভিডিওর শিরোনাম এখানে বসবে"),
                 new FieldDef("headline2", "শিরোনাম লাইন ২", "দ্বিতীয় লাইন এখানে বসবে"),
@@ -473,35 +487,35 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("name", "নাম (লোয়ার থার্ডে)", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-wide-news", "ওয়াইডস্ক্রিন সংবাদ (১৬:৯)", "video", "ভিডিও",
                 new FieldDef("headline", "হেডলাইন লাইন ১", "বাঁশখালীতে সড়ক নির্মাণকাজ পরিদর্শন"),
                 new FieldDef("sub", "হেডলাইন লাইন ২", "করলেন সংসদ সদস্য — বিস্তারিত ভিডিওতে"),
                 new FieldDef("ticker", "চলমান লেখা (টিকার)",
                     "সর্বশেষ: কর্মসূচির খবর এখানে চলমান লেখা হিসেবে যাবে"),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-square-news", "বর্গ সংবাদ ভিডিও (১:১)", "video", "ভিডিও",
                 new FieldDef("kicker", "ক্যাটাগরি লেবেল", "সংবাদ"),
                 new FieldDef("h1", "হেডলাইন লাইন ১", "সড়ক নির্মাণকাজ পরিদর্শন"),
-                new FieldDef("h2", "হেডলাইন লাইন ২ (হলুদ)", "করলেন সংসদ সদস্য"),
+                new FieldDef("h2", "হেডলাইন লাইন ২", "করলেন সংসদ সদস্য"),
                 new FieldDef("name", "নাম (ঐচ্ছিক)"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-reels-news", "রিলস সংবাদ (৯:১৬)", "video", "ভিডিও",
                 new FieldDef("kicker", "ক্যাটাগরি লেবেল", "সংবাদ"),
                 new FieldDef("h1", "হেডলাইন লাইন ১", "সড়ক নির্মাণকাজ"),
-                new FieldDef("h2", "হেডলাইন লাইন ২ (হলুদ)", "পরিদর্শন করলেন"),
+                new FieldDef("h2", "হেডলাইন লাইন ২", "পরিদর্শন করলেন"),
                 new FieldDef("h3", "হেডলাইন লাইন ৩", "সংসদ সদস্য"),
                 new FieldDef("name", "নাম (ঐচ্ছিক)"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
+                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-speech", "বক্তব্য/উক্তি বর্গ (১:১)", "video", "ভিডিও",
                 new FieldDef("quote1", "উক্তি লাইন ১", "বড় উক্তি এখানে বসবে,"),
                 new FieldDef("quote2", "উক্তি লাইন ২", "তিন লাইন পর্যন্ত"),
-                new FieldDef("quote3", "উক্তি লাইন ৩ (হলুদ)", "সুন্দরভাবে সাজানো”"),
+                new FieldDef("quote3", "উক্তি লাইন ৩", "সুন্দরভাবে সাজানো”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
@@ -519,7 +533,7 @@ namespace BanshkhaliJamaatStudio
             new TypeDef("video-song", "সংগীত শিরোনাম (১৬:৯)", "video", "ভিডিও",
                 new FieldDef("kicker", "ধরন", "ইসলামী সংগীত"),
                 new FieldDef("headline", "সংগীতের শিরোনাম লাইন ১", "সংগীতের শিরোনাম"),
-                new FieldDef("headline2", "শিরোনাম লাইন ২ (হলুদ)", "এখানে বসবে"),
+                new FieldDef("headline2", "শিরোনাম লাইন ২", "এখানে বসবে"),
                 new FieldDef("name", "শিল্পীর নাম", "নাম এখানে বসবে"),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
             new TypeDef("video-intro", "ইনট্রো/আউট্রো বর্গ (১:১)", "video", "ভিডিও",
@@ -528,23 +542,52 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
             new TypeDef("video-portrait", "পোর্ট্রেট ভিডিও (৪:৫)", "video", "ভিডিও",
                 new FieldDef("headline", "হেডলাইন লাইন ১", "হেডলাইন / বক্তব্যের"),
-                new FieldDef("headline2", "হেডলাইন লাইন ২ (হলুদ)", "মূল কথা এখানে বসবে"),
+                new FieldDef("headline2", "হেডলাইন লাইন ২", "মূল কথা এখানে বসবে"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান (লাল চিপে বসবে)", "বাঁশখালী")) { HasPhoto = false },
-            // বিজ্ঞপ্তি
-            new TypeDef("notice", "A4 বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
-                new FieldDef("memo", "স্মারক নং"),
-                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("headline", "শিরোনাম", "বিজ্ঞপ্তি"),
-                new FieldDef("subject", "বিষয়", "বিজ্ঞপ্তির বিষয় এখানে বসবে"),
-                new FieldDef("body1", "মূল লেখা (প্রথম অনুচ্ছেদ)",
-                    "এখানে বিজ্ঞপ্তির মূল লেখা বসবে। সফটওয়্যারে এই জায়গায় আপনি নিজের লেখা লিখবেন, " +
-                    "লেখা অনুযায়ী লাইন আপনাআপনি সাজিয়ে যাবে।", multi: true),
-                new FieldDef("body2", "দ্বিতীয় অনুচ্ছেদ", multi: true),
-                new FieldDef("signname", "স্বাক্ষরকারীর নাম", "নাম এখানে বসবে"),
-                new FieldDef("signtitle", "স্বাক্ষরকারীর পদবি", title: true)) { HasPhoto = false },
+                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
+            // বিজ্ঞপ্তি (8 categories, v0.5.0 letterhead system)
+            new TypeDef("notice-meeting", "সভা নোটিশ", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("সভা নোটিশ", "কর্মপরিষদ সভা আহ্বান প্রসঙ্গে",
+                    "আগামী শুক্রবার, ২ জানুয়ারি ২০২৭ বিকাল ৩টায় বাঁশখালী পৌরসভা কার্যালয়ে কর্মপরিষদের জরুরি সভা অনুষ্ঠিত হবে।",
+                    "সংশ্লিষ্ট সকল দায়িত্বশীলকে যথাসময়ে উপস্থিত থাকার জন্য অনুরোধ করা হলো। সভায় সাংগঠনিক কার্যক্রম ও আগামী কর্মসূচি নিয়ে আলোচনা হবে।"))
+                { HasPhoto = false },
+            new TypeDef("notice-urgent", "জরুরি বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("জরুরি বিজ্ঞপ্তি", "জরুরি সভা ও নির্দেশনা প্রসঙ্গে",
+                    "সকল ওয়ার্ড ও ইউনিট দায়িত্বশীলের অবগতির জন্য জানানো যাচ্ছে যে, আগামীকাল সকাল ১০টায় জরুরি সভা অনুষ্ঠিত হবে।",
+                    "বিষয়টি অতীব জরুরি বিধায় সকলকে অবশ্যই উপস্থিত থাকতে হবে।"))
+                { HasPhoto = false },
+            new TypeDef("notice-press", "প্রেস বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("প্রেস বিজ্ঞপ্তি", "সড়ক নির্মাণকাজ পরিদর্শন প্রসঙ্গে",
+                    "বাঁশখালীতে চলমান সড়ক নির্মাণকাজ পরিদর্শন করেছেন সংসদ সদস্য। পরিদর্শনকালে তিনি কাজের মান যাচাই করেন এবং নির্ধারিত সময়ে কাজ শেষ করার নির্দেশ দেন।",
+                    "এ সময় স্থানীয় নেতৃবৃন্দ ও সংশ্লিষ্ট কর্মকর্তারা উপস্থিত ছিলেন।"))
+                { HasPhoto = false },
+            new TypeDef("notice-condolence", "শোক বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("শোক বিজ্ঞপ্তি", "",
+                    "নাম এখানে বসবে-এর ইন্তেকালে আমরা গভীরভাবে শোকাহত। মরহুমের রূহের মাগফিরাত কামনা করছি এবং শোকসন্তপ্ত পরিবারের প্রতি আন্তরিক সমবেদনা জানাচ্ছি।",
+                    "আল্লাহ তায়ালা মরহুমকে জান্নাতুল ফেরদাউস নসিব করুন। আমিন।"))
+                { HasPhoto = false },
+            new TypeDef("notice-programme", "কর্মসূচি বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("কর্মসূচি বিজ্ঞপ্তি", "আলোচনা সভা ও দোয়া মাহফিল প্রসঙ্গে",
+                    "আগামী শুক্রবার বিকাল ৩টায় বাঁশখালী পৌরসভা মিলনায়তনে আলোচনা সভা ও দোয়া মাহফিল অনুষ্ঠিত হবে।",
+                    "প্রধান অতিথি হিসেবে উপস্থিত থাকবেন নাম এখানে বসবে। সকলকে উপস্থিত থাকার অনুরোধ করা হলো।"))
+                { HasPhoto = false },
+            new TypeDef("notice-janaza", "জানাজা ও দোয়া বিজ্ঞপ্তি", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("জানাজা ও দোয়া বিজ্ঞপ্তি", "",
+                    "নাম এখানে বসবে-এর জানাজার নামাজ আগামীকাল বাদ জোহর বাঁশখালী কেন্দ্রীয় ঈদগাহ ময়দানে অনুষ্ঠিত হবে।",
+                    "সকল মুসল্লিকে জানাজায় শরিক হওয়ার জন্য অনুরোধ করা হলো।"))
+                { HasPhoto = false },
+            new TypeDef("notice-order", "অফিস আদেশ", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("অফিস আদেশ", "দায়িত্ব বণ্টন প্রসঙ্গে",
+                    "সাংগঠনিক কার্যক্রম সুষ্ঠুভাবে পরিচালনার লক্ষ্যে নিম্নোক্ত দায়িত্ব বণ্টন করা হলো। এ আদেশ অবিলম্বে কার্যকর হবে।",
+                    "১. সাংগঠনিক বিভাগ — নাম এখানে বসবে\n২. প্রচার বিভাগ — নাম এখানে বসবে\n৩. বায়তুলমাল বিভাগ — নাম এখানে বসবে"))
+                { HasPhoto = false },
+            new TypeDef("notice-invitation", "আমন্ত্রণপত্র", "notice", "বিজ্ঞপ্তি",
+                NoticeFields("আমন্ত্রণপত্র", "আলোচনা সভায় আমন্ত্রণ প্রসঙ্গে",
+                    "আসসালামু আলাইকুম। আগামী শুক্রবার বিকাল ৩টায় বাঁশখালী পৌরসভা মিলনায়তনে অনুষ্ঠিতব্য আলোচনা সভা ও দোয়া মাহফিলে আপনি সাদরে আমন্ত্রিত।",
+                    "আপনার উপস্থিতি আমাদের অনুষ্ঠানকে সাফল্যমণ্ডিত করবে, ইনশাআল্লাহ।"))
+                { HasPhoto = false },
         };
 
 
@@ -578,7 +621,7 @@ namespace BanshkhaliJamaatStudio
                 case "h1": case "h3": case "title1":
                     f.MaxLen = 34; f.Hint = "এক লাইনে ছোট শিরোনাম, যেমন: বাঁশখালীতে সড়ক নির্মাণকাজ"; break;
                 case "h2": case "title2":
-                    f.MaxLen = 34; f.Hint = "বড় রঙিন লাইন, যেমন: পরিদর্শন করলেন"; break;
+                    f.MaxLen = 34; f.Hint = "শিরোনামের দ্বিতীয় লাইন, যেমন: পরিদর্শন করলেন"; break;
                 case "headline": case "headline2": case "outro":
                     f.MaxLen = 34; f.Hint = "বড় শিরোনাম ছোট রাখুন, যেমন: অভিনন্দন / ঈদ মোবারক"; break;
                 case "ticker":
@@ -604,7 +647,7 @@ namespace BanshkhaliJamaatStudio
                 case "t1": case "t2": case "t3":
                     f.MaxLen = 22; f.Hint = "থাম্বনেইলের বড় লেখা, প্রতি লাইনে অল্প শব্দ, যেমন: সড়ক নির্মাণকাজ"; break;
                 case "badge":
-                    f.MaxLen = 24; f.Hint = "লাল ব্যাজের ছোট লেখা, যেমন: বাঁশখালী পৌরসভা"; break;
+                    f.MaxLen = 24; f.Hint = "নিচের ছোট লেবেল, যেমন: বাঁশখালী পৌরসভা"; break;
                 case "memo":
                     f.MaxLen = 30; f.Hint = "স্মারক নম্বর লিখুন, যেমন: বাঁশ/পৌর/২০২৬/১২"; break;
                 case "subject":
@@ -622,6 +665,7 @@ namespace BanshkhaliJamaatStudio
         public static string MapOldId(string id)
         {
             if (id == "quote-square") return "quote";
+            if (id == "notice") return "notice-meeting";
             foreach (var t in Types) if (t.Id == id) return id;
             return "programme";
         }

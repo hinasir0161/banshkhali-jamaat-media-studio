@@ -71,3 +71,16 @@ User test steps:
       cancel kills process, partial removed by app logic
 - [ ] User PC: preview player (WMP or frame fallback), UI layout,
       GDI+ Bengali in video layers, export on low-config PC
+
+## v0.5.0 (2026-12-30) — professional design system + 8 notices
+- [x] Harness 95/95 (catalog 52, groups 10/10/7/5/12/8, 8 notice
+      letterhead fields, old notice id maps/opens, all v0.4.0 checks)
+- [x] Build 0 warnings/0 errors; exe PE32 x86
+- [x] Python mirror stress (new layouts): long headline/name/পদবি/meta
+      blocks stay above footer; notice long body auto-shrinks above
+      signature; notice PDF written (tests/output-v050/)
+- [x] Real FFmpeg export via app filtergraph: 16:9 package multi-clip
+      (title + white editorial lower-third + meta bar + logo flip/shine
+      + outro) 18.0s 1920x1080 H.264+AAC, frames visually checked
+- [ ] User PC: GDI+ Bengali rendering of new layouts, preview player,
+      notice PDF print check on low-config PC

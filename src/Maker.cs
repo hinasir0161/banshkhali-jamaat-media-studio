@@ -309,7 +309,7 @@ namespace BanshkhaliJamaatStudio
                 FileName = "notice-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".pdf"
             }) {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
-                using (var bmp = Renderer.Render("notice", CurrentInput()))
+                using (var bmp = Renderer.Render(_type.Id, CurrentInput()))
                     Renderer.SavePdfA4(bmp, dlg.FileName);
                 MessageBox.Show("সেভ হয়েছে:\n" + dlg.FileName);
             }
