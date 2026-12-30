@@ -292,9 +292,9 @@ class Harness
         plan2.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
         string nargs = FfmpegVideo.BuildExport(plan2);
         Check("ticker default OFF (not rendered)", !nargs.Contains("crop=w=1620"));
-        Check("headline panel window 0.5-6 + exit",
+        Check("headline panel window 0.5-6 + exit 0.4",
             nargs.Contains("between(t\\,0.5\\,6)")
-            && nargs.Contains("fade=t=out:st=5.5:d=0.5:alpha=1"));
+            && nargs.Contains("fade=t=out:st=5.6:d=0.4:alpha=1"));
         plan2.Opt.TickerOn = true;
         Check("ticker scroll when enabled, starts on-screen in viewport (M-03)",
             FfmpegVideo.BuildExport(plan2).Contains("crop=w=1620")
@@ -617,8 +617,8 @@ class Harness
 
         // defaults: ticker off, logo shine off, intro 3 / outro 3.5
         var defOpt = new VideoOptionsData();
-        Check("ticker+shine+strap default off",
-            !defOpt.TickerOn && !defOpt.LogoShine && !defOpt.PersistentStrap);
+        Check("ticker+shine off, panel-stays default ON (v0.9.5)",
+            !defOpt.TickerOn && !defOpt.LogoShine && defOpt.PersistentStrap);
         Check("intro 2.2s outro 2.5s staggered defaults",
             defOpt.TitleDur == 2.2 && defOpt.OutroDur == 2.5
             && defOpt.HeadlineDur == 5.0 && defOpt.LocatorDur == 3.5
@@ -638,12 +638,15 @@ class Harness
         // element windows (blueprint table)
         double ws, we;
         VideoTiming.WindowFor("video-square-news", "panel", defOpt, 6, out ws, out we);
-        Check("headline panel 0.4-5.4s (before speaker)", ws == 0.4 && Math.Abs(we - 5.4) < 0.01);
-        VideoTiming.WindowFor("video-square", "panel", defOpt, 5.4, out ws, out we);
+        Check("panel stays whole video by default (v0.9.5)", ws == 0 && we < 0);
+        var exitOpt = new VideoOptionsData { PersistentStrap = false };
+        VideoTiming.WindowFor("video-square-news", "panel", exitOpt, 6, out ws, out we);
+        Check("headline panel exit-mode 0.4-5.4s", ws == 0.4 && Math.Abs(we - 5.4) < 0.01);
+        VideoTiming.WindowFor("video-square", "panel", exitOpt, 5.4, out ws, out we);
         Check("quote panel 0.4 + word-count duration",
             ws == 0.4 && Math.Abs(we - 5.8) < 0.01);
         VideoTiming.WindowFor("video-wide", "chip", defOpt, 6, out ws, out we);
-        Check("locator chip 0-3.5s", ws == 0 && we == 3.5);
+        Check("locator chip 0.2-3.7s pop window", ws == 0.2 && Math.Abs(we - 3.7) < 0.01);
         VideoTiming.WindowFor("video-wide", "logo", defOpt, 6, out ws, out we);
         Check("logo bug whole video", ws == 0 && we < 0);
         var pressSpec = VideoDesigns.Spec("video-press");
@@ -653,7 +656,7 @@ class Harness
             && Array.IndexOf(pressSpec.Layers, "chip") >= 0);
         var strapOpt = new VideoOptionsData { PersistentStrap = true };
         VideoTiming.WindowFor("video-square-news", "panel", strapOpt, 6, out ws, out we);
-        Check("persistent strap opt-in whole video", we < 0);
+        Check("persistent strap whole video", we < 0);
         Check("quote duration formula min6 words*0.55 cap14",
             VideoTiming.QuoteDuration("এক দুই") == 6
             && Math.Abs(VideoTiming.QuoteDuration(
@@ -745,11 +748,11 @@ class Harness
             defOpt, speakers, 6, 12);
         string sigSecond = VideoTiming.VisibleSignature("video-square-news",
             defOpt, speakers, 6, 22);
-        Check("preview elements appear/disappear per playhead",
+        Check("preview: panel stays, speakers appear/disappear",
             sigEarly.Contains("panel") && sigEarly.Contains("speaker0")
-            && !sigLate.Contains("panel") && !sigLate.Contains("speaker")
+            && sigLate.Contains("panel") && !sigLate.Contains("speaker")
             && sigLate.Contains("logo")
-            && sigSecond.Contains("speaker1") && !sigSecond.Contains("panel"));
+            && sigSecond.Contains("speaker1") && sigSecond.Contains("panel"));
         Check("preview label Bengali",
             VideoTiming.VisibleLabel("video-square-news", defOpt, speakers, 6, 22)
                 .Contains("বক্তার নাম: দ্বিতীয় বক্তা"));
@@ -876,7 +879,7 @@ class Harness
             SingleInstance.MayRun(true) && !SingleInstance.MayRun(false));
         Check("single instance mutex name stable",
             SingleInstance.MutexName.Contains("BanshkhaliJamaatMediaStudio"));
-        Check("version 0.9.4", AppInfo.Version == "0.9.4");
+        Check("version 0.9.5", AppInfo.Version == "0.9.5");
 
 
         // ================= v0.9.0 glitch phase (Phase 4) =================
@@ -1227,22 +1230,22 @@ class Harness
             double dx, dy, al, sc;
             VideoTiming.LayerAnim("speaker0", 5.8, 5.8, 11.8, true,
                 800, 104, out dx, out dy, out al, out sc);
-            Check("layeranim speaker at start off-left alpha0",
-                dx == -900 && al == 0);
+            Check("layeranim speaker at start rise28 alpha0",
+                dy == 28 && al == 0);
             VideoTiming.LayerAnim("speaker0", 8, 5.8, 11.8, true,
                 800, 104, out dx, out dy, out al, out sc);
             Check("layeranim speaker hold identity",
                 dx == 0 && al == 1 && sc == 1);
             VideoTiming.LayerAnim("panel", 0.65, 0.4, 5.4, true,
                 1080, 380, out dx, out dy, out al, out sc);
-            Check("layeranim panel mid-rise",
-                dy > 0 && dy < 140 && al > 0 && al < 1);
+            Check("layeranim panel mid slide-up",
+                dy > 0 && dy < 380 && al > 0 && al < 1);
             VideoTiming.LayerAnim("panel", 2, 0.4, 5.4, false,
                 1080, 380, out dx, out dy, out al, out sc);
             Check("layeranim off identity", dy == 0 && al == 1);
             VideoTiming.LayerAnim("chip", 0.25, 0, 3.5, true,
                 400, 60, out dx, out dy, out al, out sc);
-            Check("layeranim chip pop scale<1", sc > 0.6 && sc < 1);
+            Check("layeranim chip pop 0.9-1", sc > 0.9 && sc < 1);
         }
         {
             var opt = new VideoOptionsData { TickerOn = true };
@@ -1311,6 +1314,85 @@ class Harness
             foreach (var fd6 in wide.Fields) if (fd6.Key == "outro") wideOutro = true;
             Check("vertical no dead date, wide has outro",
                 !vertDate && wideOutro);
+        }
+
+        // ===== v0.9.5 bright video + thumbnails + wheel guard =====
+        {
+            var o95 = new VideoOptionsData();
+            Check("bright defaults: logo left, grade on medium, panel stays",
+                o95.LogoPos == 1 && o95.BrightGrade && o95.BrightLevel == 1
+                && o95.PersistentStrap);
+            // old project JSON (no new members, logo right, strap off)
+            string old95 = Path.Combine(dir, "old95.bjstudio");
+            File.WriteAllText(old95, "{\"Type\":\"video-square-news\","
+                + "\"VideoOptions\":{\"LogoPos\":0,\"PersistentStrap\":false}}");
+            var p95 = JsonStore.Load<ProjectData>(old95);
+            p95.Normalize();
+            Check("old project migrates logo-left/panel-stay/grade-on",
+                p95.VideoOptions.LogoPos == 1
+                && p95.VideoOptions.PersistentStrap
+                && p95.VideoOptions.BrightGrade);
+            // user choice after migration is preserved
+            p95.VideoOptions.LogoPos = 0;
+            p95.VideoOptions.PersistentStrap = false;
+            p95.VideoOptions.BrightGrade = false;
+            p95.Normalize();
+            Check("post-migration user choices preserved",
+                p95.VideoOptions.LogoPos == 0
+                && !p95.VideoOptions.PersistentStrap
+                && !p95.VideoOptions.BrightGrade);
+            Check("bright grade medium filter",
+                FfmpegVideo.BrightGradeFilter(o95).Contains("saturation=1.35")
+                && FfmpegVideo.BrightGradeFilter(o95).Contains("contrast=1.08"));
+            Check("bright grade off empty",
+                FfmpegVideo.BrightGradeFilter(
+                    new VideoOptionsData { BrightGrade = false }) == "");
+            var plan95 = new VideoExportPlan { DesignId = "video-square-news",
+                OutputPath = "x.mp4" };
+            plan95.Clips.Add(new ClipItem { Path = "c.mp4", Duration = 12,
+                HasAudio = true });
+            plan95.Layers.Add(new LayerFile("panel", "p.png", 0, 660, 1080, 420, 0, -1));
+            plan95.Layers.Add(new LayerFile("paneltext", "t.png", 64, 692, 952, 300, 0.35, -1));
+            plan95.Layers.Add(new LayerFile("logo", "l.png", 30, 30, 102, 102));
+            plan95.Layers.Add(new LayerFile("frame", "f.png", 0, 0, 1080, 1080));
+            plan95.Speakers.Add(new SpeakerEntry { Name = "বক্তা", Start = 5.8, Duration = 6 });
+            string args95 = FfmpegVideo.BuildExport(plan95);
+            Check("export graph has bright grade", args95.Contains("saturation=1.35"));
+            Check("export graph panel slide 0.6 easeOutCubic",
+                args95.Contains("/0.6") && args95.Contains("pow(1-"));
+            Check("export graph no chip overshoot bounce",
+                !args95.Contains("0.08*sin"));
+            double ts, te;
+            VideoTiming.WindowFor("video-square-news", "paneltext", o95, 6, out ts, out te);
+            Check("paneltext stagger start 0.35 stays", ts == 0.35 && te < 0);
+            VideoTiming.WindowFor("video-square-news", "frame", o95, 6, out ts, out te);
+            Check("frame border whole video", ts == 0 && te < 0);
+            bool hasFrame = true, hasText = true;
+            foreach (var sp95 in VideoDesigns.Specs) {
+                if (Array.IndexOf(sp95.Layers, "frame") < 0) hasFrame = false;
+            }
+            foreach (string id95 in new[] { "video-square", "video-square-news",
+                    "video-portrait", "video-speech", "video-wide-news", "video-press" }) {
+                bool found = false;
+                foreach (string k95 in VideoDesigns.Spec(id95).Layers)
+                    if (k95 == "paneltext") found = true;
+                if (!found) hasText = false;
+            }
+            Check("all video designs have frame layer", hasFrame);
+            Check("panel designs have staggered text layer", hasText);
+            Check("wheel guard blocks dropdown/volume/numeric/date",
+                WheelGuard.ShouldBlock("ComboBox", false)
+                && WheelGuard.ShouldBlock("TrackBar", false)
+                && WheelGuard.ShouldBlock("NumericUpDown", false)
+                && WheelGuard.ShouldBlock("DateTimePicker", false));
+            Check("wheel guard allows open dropdown + page controls",
+                !WheelGuard.ShouldBlock("ComboBox", true)
+                && !WheelGuard.ShouldBlock("Panel", false)
+                && !WheelGuard.ShouldBlock("TextBox", false)
+                && !WheelGuard.ShouldBlock("ListBox", false));
+            Check("speaker default still 6s window",
+                new SpeakerEntry().Duration == 6
+                && Math.Abs(new SpeakerEntry().End - 11.8) < 0.01);
         }
 
         // export-test mode: print real export args for a design + layer dir

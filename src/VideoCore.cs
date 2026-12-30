@@ -224,7 +224,7 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public bool Fade = true;
         [DataMember] public bool Animation = true;
         [DataMember] public bool LogoOn = true;
-        [DataMember] public int LogoPos = 0;         // 0 right, 1 left
+        [DataMember] public int LogoPos = 1;         // 0 right, 1 left (v0.9.5 default LEFT, user-fixed)
         [DataMember] public int LogoSize = 0;        // small bug is the broadcast default (audit)        // 0 small, 1 medium, 2 large
         [DataMember] public int Quality = 0;         // 0 fast (recommended, weak PC), 1 normal, 2 high
         [DataMember] public double TitleDur = 2.2;   // intro card (shortened, audit)
@@ -234,7 +234,12 @@ namespace BanshkhaliJamaatStudio
         // v0.7.0 timing options (missing in old projects = defaults below)
         [DataMember] public bool TickerOn = false;       // default OFF
         [DataMember] public bool LogoShine = false;      // default OFF; now flip-only (geq shine removed), 30s cycle
-        [DataMember] public bool PersistentStrap = false;// headline whole video, opt-in
+        [DataMember] public bool PersistentStrap = true; // v0.9.5: panel stays whole video DEFAULT (Media Wing), option to exit
+        [DataMember] public bool BrightGrade = true;    // v0.9.5 bright footage grade, default ON
+        [DataMember] public int BrightLevel = 1;       // 0 light, 1 medium, 2 strong
+        [DataMember] public bool BrightMigrated = false;// one-time v0.9.5 migration flags
+        [DataMember] public bool LogoLeftMigrated = false;
+        [DataMember] public bool PanelStayMigrated = false;
         [DataMember] public int IntroSetting = 0;   // 0 design default, 1 on, 2 off
         [DataMember] public int OutroSetting = 0;   // 0 design default, 1 on, 2 off
         [DataMember] public double HeadlineDur = 5.0;
@@ -244,7 +249,15 @@ namespace BanshkhaliJamaatStudio
             // every double finite-clamped (M25): Infinity previously
             // survived TitleDur/HeadlineDur and reached ffmpeg as -t inf
             Volume = ClipItem.ClampFinite(Volume, 1.0, 0, 1.5);
-            if (LogoPos < 0 || LogoPos > 1) LogoPos = 0;
+            // v0.9.5 one-time migrations for old projects (missing
+            // members deserialize as false/0): logo fixed LEFT,
+            // panel stays whole video, bright grade on. After this
+            // the user's own choices are preserved.
+            if (!LogoLeftMigrated) { LogoPos = 1; LogoLeftMigrated = true; }
+            if (!PanelStayMigrated) { PersistentStrap = true; PanelStayMigrated = true; }
+            if (!BrightMigrated) { BrightGrade = true; BrightLevel = 1; BrightMigrated = true; }
+            if (BrightLevel < 0 || BrightLevel > 2) BrightLevel = 1;
+            if (LogoPos < 0 || LogoPos > 1) LogoPos = 1;
             if (LogoSize < 0 || LogoSize > 2) LogoSize = 0;
             if (Framing < 0 || Framing > 4) Framing = Fill ? 0 : 2;
             Fill = Framing != 2;
@@ -293,7 +306,7 @@ namespace BanshkhaliJamaatStudio
     {
         public const double HeadlineStart = 0.4;   // + HeadlineDur 5 = gone by 5.4s, before default speaker 5.8s
         public const double QuoteStart = 0.4;
-        public const double LocatorStart = 0;      // + LocatorDur 4.5
+        public const double LocatorStart = 0.2;    // chip pop 0.2-0.5s (spec), + LocatorDur
         public const double SpeakerIn = 0.5, SpeakerOut = 0.5;
         public const double LogoBuild = 0.8;
         public const double LogoCycle = 30;        // shine/flip at most every 30s
@@ -322,26 +335,31 @@ namespace BanshkhaliJamaatStudio
             if (opt == null) opt = new VideoOptionsData();
             start = 0; end = -1;
             switch (kind) {
-                case "logo": case "backdrop":
+                case "logo": case "backdrop": case "frame":
                     start = 0; end = -1; break;              // whole video
                 case "ticker": case "tickerbar":
                     start = 0; end = -1; break;              // only when enabled
                 case "chip": case "badge":
                     start = LocatorStart; end = LocatorStart + opt.LocatorDur; break;
                 case "panel": case "header": case "footer":
+                case "paneltext": case "headertext": case "footertext":
                 case "titletext": case "shade": {
-                    if (opt.PersistentStrap) { start = 0; end = -1; break; }
+                    bool textLayer = kind.EndsWith("text") && kind != "titletext";
+                    if (opt.PersistentStrap && kind != "titletext"
+                        && kind != "shade") {
+                        start = textLayer ? 0.35 : 0; end = -1; break;
+                    }
                     bool quote = IsQuoteDesign(designId)
                         && (kind == "panel" || kind == "footer"
                             || kind == "header"); // vertical header+footer exit together
                     if (quote) {
-                        start = QuoteStart;
+                        start = QuoteStart + (textLayer ? 0.35 : 0);
                         end = QuoteStart + (quoteSeconds > 0 ? quoteSeconds : 6);
                     } else if (designId == "video-song") {
                         // chip first, title after it leaves (no pile-up)
                         start = 1.2; end = 5.4; // gone before default speaker 5.8
                     } else {
-                        start = HeadlineStart;
+                        start = HeadlineStart + (textLayer ? 0.35 : 0);
                         end = HeadlineStart + opt.HeadlineDur;
                     }
                     break;
@@ -375,20 +393,27 @@ namespace BanshkhaliJamaatStudio
         {
             dx = 0; dy = 0; alpha = 1; scale = 1;
             if (!animation || kind == "backdrop" || t < 0) return;
-            double uIn = Clamp01D((t - start) / 0.5);
-            double uOut = end > 0 ? Clamp01D((end - t) / 0.5) : 1;
+            // v0.9.5 spec timings: panel slide 0.6s, text rise 0.45s,
+            // chip pop 0.3s, speaker rise 0.35s; exit 0.4s. easeOutCubic.
+            double inDur = kind == "panel" || kind == "footer"
+                || kind == "header" || kind == "strip" ? 0.6
+                : kind == "chip" || kind == "badge" ? 0.3
+                : kind != null && kind.StartsWith("speaker") ? 0.35 : 0.45;
+            double uIn = Clamp01D((t - start) / inDur);
+            double uOut = end > 0 ? Clamp01D((end - t) / 0.4) : 1;
             alpha = Math.Min(uIn, uOut);
             double eIn = Math.Pow(1 - uIn, 3), eOut = Math.Pow(1 - uOut, 3);
             if (kind != null && (kind.StartsWith("speaker") || kind == "lower"))
-                dx = -(eIn + eOut) * (layerW + 100);
+                dy = 28 * (eIn + eOut);
             else if (kind == "panel" || kind == "footer" || kind == "strip")
-                dy = Math.Min(layerH, 140) * (eIn + eOut);
+                dy = layerH * eIn + Math.Min(layerH, 140) * eOut;
             else if (kind == "header")
-                dy = -Math.Min(layerH, 120) * (eIn + eOut);
-            else if (kind == "titletext")
-                dy = 60 * (eIn + eOut);
+                dy = -layerH * eIn - Math.Min(layerH, 120) * eOut;
+            else if (kind == "paneltext" || kind == "headertext"
+                || kind == "footertext" || kind == "titletext")
+                dy = 36 * (eIn + eOut);
             else if (kind == "chip" || kind == "badge")
-                scale = (0.6 + 0.4 * (1 - eIn)) * (0.6 + 0.4 * (1 - eOut));
+                scale = (0.9 + 0.1 * (1 - eIn)) * (0.9 + 0.1 * (1 - eOut));
             else if (kind == "ticker" || kind == "tickerbar")
                 alpha = Clamp01D(t / 0.5);
         }
@@ -451,6 +476,7 @@ namespace BanshkhaliJamaatStudio
             foreach (string p in sig.Split(new[] { ',' },
                     StringSplitOptions.RemoveEmptyEntries)) {
                 if (p == "panel" || p == "header" || p == "footer"
+                    || p == "paneltext" || p == "headertext" || p == "footertext"
                     || p == "titletext" || p == "shade") names.Add("হেডলাইন/প্যানেল");
                 else if (p == "chip") names.Add("তারিখ/স্থান");
                 else if (p == "ticker" || p == "tickerbar") names.Add("টিকার");
@@ -492,29 +518,29 @@ namespace BanshkhaliJamaatStudio
            briefing keeps its backdrop set + footage window. */
         public static readonly VideoSpec[] Specs = {
             new VideoSpec("video-square", 1080,1080, 0,0,1080,1080, false,
-                "panel","chip","logo"),
+                "panel","paneltext","chip","logo","frame"),
             new VideoSpec("video-vertical", 1080,1920, 0,0,1080,1920, false,
-                "header","footer","logo"),
+                "header","headertext","footer","footertext","logo","frame"),
             new VideoSpec("video-wide", 1920,1080, 0,0,1920,1080, true,
-                "chip","logo"),
+                "chip","logo","frame"),
             new VideoSpec("video-wide-news", 1920,1080, 0,0,1920,1080, false,
-                "panel","tickerbar","ticker","chip","logo"),
+                "panel","paneltext","tickerbar","ticker","chip","logo","frame"),
             new VideoSpec("video-square-news", 1080,1080, 0,0,1080,1080, false,
-                "panel","chip","logo"),
+                "panel","paneltext","chip","logo","frame"),
             new VideoSpec("video-reels-news", 1080,1920, 0,0,1080,1920, false,
-                "header","chip","logo"),
+                "header","headertext","chip","logo","frame"),
             new VideoSpec("video-speech", 1080,1080, 0,0,1080,1080, false,
-                "panel","chip","logo"),
+                "panel","paneltext","chip","logo","frame"),
             // press rebuilt (audit 3.5/10): full-frame footage, no fake
             // backdrop strip; lower strap + ticker like a real briefing
             new VideoSpec("video-press", 1920,1080, 0,0,1920,1080, false,
-                "panel","tickerbar","ticker","chip","logo"),
+                "panel","paneltext","tickerbar","ticker","chip","logo","frame"),
             new VideoSpec("video-song", 1920,1080, 0,0,1920,1080, false,
-                "shade","titletext","chip","logo"),
+                "shade","titletext","chip","logo","frame"),
             new VideoSpec("video-intro", 1080,1080, 0,0,1080,1080, true,
-                "chip","logo"),
+                "chip","logo","frame"),
             new VideoSpec("video-portrait", 1080,1350, 0,0,1080,1350, false,
-                "panel","chip","logo"),
+                "panel","paneltext","chip","logo","frame"),
         };
         public static VideoSpec Spec(string id)
         {
@@ -663,7 +689,7 @@ namespace BanshkhaliJamaatStudio
         public static string LogoScaleFilter(bool animation, bool flipOn)
         {
             if (!animation) return "format=rgba";
-            string build = "if(lt(t\\,0.8)\\,0.6+0.4*" + Ease(Clamp01("t/0.8")) + "\\,1)";
+            string build = "if(lt(t\\,0.5)\\,0.7+0.3*" + Ease(Clamp01("t/0.5")) + "\\,1)";
             string flip = "1";
             if (flipOn)
                 flip = "if(between(mod(t\\,30)\\,28.4\\,29.3)"
@@ -684,7 +710,7 @@ namespace BanshkhaliJamaatStudio
         {
             if (!o.Animation)
                 return "[" + inLabel + "]format=rgba[logos]";
-            if (o.LogoShine || mainDur <= 0.9)
+            if (o.LogoShine || mainDur <= 0.6)
                 // flip cycles need per-frame scale; very short video:
                 // build-in is most of it anyway
                 return "[" + inLabel + "]format=rgba,"
@@ -692,14 +718,14 @@ namespace BanshkhaliJamaatStudio
                      + LogoScaleFilter(true, o.LogoShine) + "[logos]";
             int w = Math.Max(2, logo.W), h = Math.Max(2, logo.H);
             return "[" + inLabel + "]format=rgba,split[logoa][logob];"
-                 + "[logoa]trim=0:0.8,setpts=PTS-STARTPTS,"
+                 + "[logoa]trim=0:0.5,setpts=PTS-STARTPTS,"
                  + "fade=t=in:st=0:d=0.5:alpha=1,"
                  + LogoScaleFilter(true, false) + "[logoanim];"
-                 + "color=c=black@0:s=" + w + "x" + h + ":r=30:d=0.8,"
+                 + "color=c=black@0:s=" + w + "x" + h + ":r=30:d=0.5,"
                  + "format=rgba[logoplate];"
                  + "[logoplate][logoanim]overlay=x='(" + w + "-overlay_w)/2'"
                  + ":y='(" + h + "-overlay_h)/2':shortest=1[logohead];"
-                 + "[logob]trim=start=0.8,setpts=PTS-STARTPTS+0.8/TB[logotail];"
+                 + "[logob]trim=start=0.5,setpts=PTS-STARTPTS+0.5/TB[logotail];"
                  + "[logohead][logotail]concat=n=2:v=1:a=0[logos]";
         }
 
@@ -765,40 +791,51 @@ namespace BanshkhaliJamaatStudio
                      + "[" + outLabel + "]";
             }
             if (speaker) {
-                // slide in from the left 0.5s, hold, slide out 0.5s
-                string off = "(pow(1-" + UIn(l, VideoTiming.SpeakerIn) + "\\,3)"
-                    + "+pow(1-" + UOut(l, VideoTiming.SpeakerOut) + "\\,3))*"
-                    + (l.W + 100);
-                return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
+                // v0.9.5 spec: 16:9 lower-third slides in from left
+                // 0.5s easeOutCubic; square/reels name rises 28px +
+                // fades 0.35s. Exit fade+settle 0.4s. No bounce.
+                bool wide = plan.DesignId != null
+                    && plan.DesignId.StartsWith("video-wide")
+                    || plan.DesignId == "video-press"
+                    || plan.DesignId == "video-song";
+                if (wide) {
+                    string off = "(pow(1-" + UIn(l, 0.5) + "\\,3))*"
+                        + (l.W + 100);
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.4)
+                         + "[" + layerLabel + "s];"
+                         + "[" + inLabel + "][" + layerLabel + "s]overlay=x='"
+                         + l.X + "-" + off + "':y=" + l.Y + enable + shortest + "[" + outLabel + "]";
+                }
+                string rise = "28*(pow(1-" + UIn(l, 0.35) + "\\,3)"
+                    + "+pow(1-" + UOut(l, 0.4) + "\\,3))";
+                return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.35, 0.4)
                      + "[" + layerLabel + "s];"
-                     + "[" + inLabel + "][" + layerLabel + "s]overlay=x='"
-                     + l.X + "-" + off + "':y=" + l.Y + enable + shortest + "[" + outLabel + "]";
+                     + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
+                     + ":y='" + l.Y + "+" + rise + "'" + enable + shortest + "[" + outLabel + "]";
             }
             switch (l.Kind) {
                 case "panel": case "footer": case "strip": {
-                    int rise = Math.Min(l.H, 140);
-                    string y = l.Y + "+" + rise + "*pow(1-" + UIn(l, 0.5)
-                        + "\\,3)+" + rise + "*pow(1-" + UOut(l, 0.5) + "\\,3)";
-                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
+                    // full slide-up 0.6s easeOutCubic (spec), exit settle
+                    string y = l.Y + "+" + l.H + "*pow(1-" + UIn(l, 0.6)
+                        + "\\,3)+" + Math.Min(l.H, 140) + "*pow(1-" + UOut(l, 0.4) + "\\,3)";
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.45, 0.4)
                          + "[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
                          + ":y='" + y + "'" + enable + shortest + "[" + outLabel + "]";
                 }
                 case "header": {
-                    int drop = Math.Min(l.H, 120);
-                    string y = l.Y + "-" + drop + "*pow(1-" + UIn(l, 0.5)
-                        + "\\,3)-" + drop + "*pow(1-" + UOut(l, 0.5) + "\\,3)";
-                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
+                    string y = l.Y + "-" + l.H + "*pow(1-" + UIn(l, 0.6)
+                        + "\\,3)-" + Math.Min(l.H, 120) + "*pow(1-" + UOut(l, 0.4) + "\\,3)";
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.45, 0.4)
                          + "[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
                          + ":y='" + y + "'" + enable + shortest + "[" + outLabel + "]";
                 }
                 case "chip": case "badge": {
-                    // pop in with slight overshoot, shrink/fade out
-                    string u = UIn(l, 0.5), uo = UOut(l, 0.5);
-                    string f = "((0.6+0.4*" + Ease(u) + "+0.08*sin(PI*" + u
-                        + "))*(0.6+0.4*" + Ease(uo) + "))";
-                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.5, 0.5)
+                    // pop 90%->100% 0.3s, NO overshoot/bounce (spec)
+                    string u = UIn(l, 0.3), uo = UOut(l, 0.4);
+                    string f = "((0.9+0.1*" + Ease(u) + ")*(0.9+0.1*" + Ease(uo) + "))";
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.3, 0.4)
                          + ",scale=w='max(2\\,iw*" + f + ")':h='max(2\\,ih*" + f
                          + ")':eval=frame[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=x='" + cx
@@ -846,10 +883,13 @@ namespace BanshkhaliJamaatStudio
                          + l.X + ":y=" + l.Y
                          + ":shortest=1[" + outLabel + "]";
                 }
+                case "paneltext": case "headertext": case "footertext":
                 case "titletext": {
-                    string y = l.Y + "+60*pow(1-" + UIn(l, 0.9)
-                        + "\\,3)+60*pow(1-" + UOut(l, 0.5) + "\\,3)";
-                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.9, 0.5)
+                    // headline stagger: rise 36px + fade 0.45s, starts
+                    // 0.35s after panel (window offset), exit 0.4s
+                    string y = l.Y + "+36*pow(1-" + UIn(l, 0.45)
+                        + "\\,3)+36*pow(1-" + UOut(l, 0.4) + "\\,3)";
+                    return "[" + layerLabel + "]" + shift + FadeAlpha(l, 0.45, 0.4)
                          + "[" + layerLabel + "s];"
                          + "[" + inLabel + "][" + layerLabel + "s]overlay=" + l.X
                          + ":y='" + y + "'" + enable + shortest + "[" + outLabel + "]";
@@ -864,6 +904,22 @@ namespace BanshkhaliJamaatStudio
                     return "[" + inLabel + "][" + layerLabel + "]overlay=" + l.X + ":"
                          + l.Y + ":shortest=1[" + outLabel + "]";
                 }
+            }
+        }
+
+        /* v0.9.5 bright grade (Media Wing bright footage): medium =
+           saturation +35%, brightness +~10%, contrast +8%, slight
+           warmth. Returns "" when off. Shared by export + preview. */
+        public static string BrightGradeFilter(VideoOptionsData o)
+        {
+            if (o == null || !o.BrightGrade) return "";
+            switch (o.BrightLevel) {
+                case 0: return "eq=brightness=0.025:saturation=1.18:contrast=1.04,"
+                    + "colorbalance=rs=0.02:gs=0.01:bs=-0.02";
+                case 2: return "eq=brightness=0.07:saturation=1.50:contrast=1.12,"
+                    + "colorbalance=rs=0.05:gs=0.02:bs=-0.05";
+                default: return "eq=brightness=0.05:saturation=1.35:contrast=1.08,"
+                    + "colorbalance=rs=0.03:gs=0.01:bs=-0.03";
             }
         }
 
@@ -966,7 +1022,9 @@ namespace BanshkhaliJamaatStudio
                     f.Add("[ff" + i + "]scale=" + spec.FootW + ":" + spec.FootH
                         + ":force_original_aspect_ratio=decrease[fg" + i + "]");
                     fit = null;
+                    string gradeB = BrightGradeFilter(o);
                     f.Add("[bg" + i + "][fg" + i + "]overlay=(W-w)/2:(H-h)/2"
+                        + (gradeB.Length > 0 ? "," + gradeB : "")
                         + ",fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v" + i + "]");
                 } else {
                     string cropY = o.Framing == 3 ? ":0"
@@ -977,8 +1035,10 @@ namespace BanshkhaliJamaatStudio
                           + spec.FootW + ":" + spec.FootH + ":((iw-ow)/2)" + cropY
                         : "scale=" + spec.FootW + ":" + spec.FootH
                           + ":force_original_aspect_ratio=decrease,pad=" + spec.FootW + ":" + spec.FootH
-                          + ":(ow-iw)/2:(oh-ih)/2:color=0x072C1E";
+                          + ":(ow-iw)/2:(oh-ih)/2:color=0x043D1E";
+                    string grade = BrightGradeFilter(o);
                     f.Add("[" + clipInput[i] + ":v]" + rot + fit
+                        + (grade.Length > 0 ? "," + grade : "")
                         + ",fps=30,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v" + i + "]");
                 }
                 // pad/trim every segment to its exact effective length
@@ -1018,7 +1078,7 @@ namespace BanshkhaliJamaatStudio
                 cur = "catv";
             } else {
                 // press design: footage window over the backdrop set
-                f.Add("color=c=0x072C1E:s=" + spec.W + "x" + spec.H
+                f.Add("color=c=0x043D1E:s=" + spec.W + "x" + spec.H
                     + ":r=30:d=" + N(mainDur) + "[bg]");
                 f.Add("[bg][catv]overlay=" + spec.FootX + ":" + spec.FootY
                     + ":shortest=1[base0]");
@@ -1148,7 +1208,7 @@ namespace BanshkhaliJamaatStudio
             string textKind, string logoKind, double dur, VideoSpec spec, string outLabel)
         {
             var parts = new List<string>();
-            parts.Add("color=c=0x072C1E:s=" + spec.W + "x" + spec.H + ":r=30:d=" + N(dur)
+            parts.Add("color=c=0x043D1E:s=" + spec.W + "x" + spec.H + ":r=30:d=" + N(dur)
                 + "[" + outLabel + "bg]");
             string cur = outLabel + "bg";
             LayerFile text = null, logo = null;

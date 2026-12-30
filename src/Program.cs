@@ -87,6 +87,7 @@ namespace BanshkhaliJamaatStudio
             if (!string.IsNullOrEmpty(journalMessage))
                 MessageBox.Show(journalMessage, "আপডেট",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Application.AddMessageFilter(new WheelGuardFilter());
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.SetUnhandledExceptionMode(
@@ -100,6 +101,41 @@ namespace BanshkhaliJamaatStudio
             } catch (Exception ex) {
                 ReportFatal("Main", ex, true);
             }
+        }
+    }
+
+    /* v0.9.5: intercept WM_MOUSEWHEEL over value controls
+       (dropdown/numeric/volume/date) and redirect it to the
+       scrollable ancestor, so scrolling the page never silently
+       changes an option or the volume. Open dropdowns scroll. */
+    class WheelGuardFilter : IMessageFilter
+    {
+        const int WM_MOUSEWHEEL = 0x020A;
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg,
+            IntPtr wParam, IntPtr lParam);
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != WM_MOUSEWHEEL) return false;
+            try {
+                Control c = Control.FromHandle(m.HWnd);
+                Control hit = c;
+                while (hit != null
+                    && !WheelGuard.ShouldBlock(hit.GetType().Name,
+                        hit is ComboBox && ((ComboBox)hit).DroppedDown))
+                    hit = hit.Parent;
+                if (hit == null) return false;
+                if (hit is ComboBox && ((ComboBox)hit).DroppedDown)
+                    return false;
+                // redirect to nearest scrollable ancestor (page scroll)
+                Control p = hit.Parent;
+                while (p != null && !(p is ScrollableControl
+                        && ((ScrollableControl)p).AutoScroll))
+                    p = p.Parent;
+                if (p != null && p.IsHandleCreated)
+                    SendMessage(p.Handle, WM_MOUSEWHEEL, m.WParam, m.LParam);
+                return true; // swallow: value must not change
+            } catch { return false; }
         }
     }
 

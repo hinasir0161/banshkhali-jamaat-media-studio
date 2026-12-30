@@ -165,3 +165,9 @@ User test steps:
 - [x] Real FFmpeg export video-wide-news ticker ON 1920x1080 H.264+AAC 8.0s (tests/output-v094/, frames t=2 headline+ticker, t=6.5 headline gone ticker continues; proof files/preview-fidelity-proof.jpg)
 - [x] Card smoke PNG 1080x1080 dimension checked (mirror — GDI+ Windows-only)
 - [ ] User PC only: WMP overlay alpha compositing, GDI+ Bengali shaping/bold face, DPI layout, win32 ffmpeg behaviour, locked-file update swap, real phone EXIF/rotation, Pentium speed, RenderScaled thumb visual quality
+
+## v0.9.5 bright video design/animation + thumbnails + wheel guard
+- [x] Harness 309/309 PASS (+16: bright defaults logo-left/grade-on/panel-stay, old-project one-time migration + post-migration choices preserved, grade filter medium/off, export graph grade + panel slide 0.6 easeOutCubic + no chip bounce, paneltext stagger 0.35, frame layer all designs, wheel guard block/allow, speaker 6s)
+- [x] Build 0 warnings/errors, exe PE32 x86
+- [x] Real FFmpeg exports via app graph (tests/output-v095/): square-news, wide (intro/outro), reels-news; animation frames 0.3/0.6/1.2/7s + bright thumbnails 4 sizes; proof files/bright-video-proof.jpg (PIL mirror layers, app filtergraph exact)
+- [ ] User PC only: GDI+ Bengali rendering, WMP overlay, wheel-guard feel, Pentium export speed with grade

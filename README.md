@@ -6,7 +6,21 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
-Version 0.9.4 (Audit-fix Phase 5 — preview fidelity + test coverage):
+Version 0.9.5 (bright Media-Wing video design/animation + thumbnails):
+vivid green panel gradient + diagonal streaks + bright frame border +
+saturated gold on all video designs and thumbnails (square/portrait/
+reels/landscape), logo bug ~11% fixed LEFT by default (chip beside
+it), panel stays whole video by default (exit-after-6s option kept,
+speaker name still 6s), bright footage grade toggle + level
+(saturation/brightness/contrast/warmth, default medium, preview +
+export), staggered easeOutCubic element animation (panel slide-up
+0.6s, headline text rise 0.45s after 0.35s, chip pop 90->100% no
+bounce, name rise / 16:9 slide-in, logo build 0.5s), mouse-wheel
+over dropdown/numeric/volume/date controls no longer changes the
+value (page scrolls; click/keyboard only). Old projects migrate
+once to logo-left/panel-stay/grade-on, then user choices stick.
+Harness 309/309.
+Previous: 0.9.4 (Audit-fix Phase 5 — preview fidelity + test coverage):
 no-clip preview is the static identity (intro title card / wide
 programme strap now actually reachable), gallery thumbnails render
 directly at thumb size via Renderer.RenderScaled (no full-size A4

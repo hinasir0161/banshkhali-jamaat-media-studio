@@ -34,7 +34,7 @@ namespace BanshkhaliJamaatStudio
                         return s;
                 }
             } catch { }
-            return "0.9.4";
+            return "0.9.5";
         }
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio

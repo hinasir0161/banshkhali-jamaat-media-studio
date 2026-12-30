@@ -1488,6 +1488,20 @@ namespace BanshkhaliJamaatStudio
                 _videoOpt.Loudnorm, v => _videoOpt.Loudnorm = v); y += 30;
             _fadeCheck = OptCheck("শুরু-শেষে fade", 24, y,
                 _videoOpt.Fade, v => _videoOpt.Fade = v); y += 30;
+            OptCheck("উজ্জ্বল গ্রেড (মিডিয়া উইং ধাঁচের উজ্জ্বল রঙ)", 24, y,
+                _videoOpt.BrightGrade, v => {
+                    _videoOpt.BrightGrade = v; SchedulePreview();
+                    if (!_previewPlaying || !_wmpOk) ExtractFramePreview();
+                }); y += 30;
+            Host.Controls.Add(new Label { Text = "উজ্জ্বলতার মাত্রা:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            OptCombo(150, y, 174,
+                new[] { "হালকা", "মাঝারি (সুপারিশ)", "বেশি" },
+                _videoOpt.BrightLevel, idx => {
+                    _videoOpt.BrightLevel = idx; SchedulePreview();
+                    if (!_previewPlaying || !_wmpOk) ExtractFramePreview();
+                });
+            y += 38;
 
             // ---- v0.7.0 multi-speaker lower thirds ----
             SmallLabel("বক্তার নাম (লোয়ার থার্ড) — যার পালা, তার নাম তখনই আসবে", 24, y); y += 24;
@@ -1589,7 +1603,7 @@ namespace BanshkhaliJamaatStudio
             _logoSizeCombo = OptCombo(228, y, 96, new[] { "ছোট", "মাঝারি", "বড়" },
                 _videoOpt.LogoSize, idx => { _videoOpt.LogoSize = idx; SchedulePreview(); });
             y += 40;
-            _strapCheck = OptCheck("হেডলাইন/প্যানেল পুরো ভিডিও রাখুন (ডিফল্ট বন্ধ)", 24, y,
+            _strapCheck = OptCheck("হেডলাইন/প্যানেল পুরো ভিডিও রাখুন (ডিফল্ট চালু)", 24, y,
                 _videoOpt.PersistentStrap,
                 v => { _videoOpt.PersistentStrap = v; SchedulePreview(); }); y += 30;
             Host.Controls.Add(new Label { Text = "হেডলাইন কতক্ষণ (সেকেন্ড):",
@@ -2516,7 +2530,7 @@ namespace BanshkhaliJamaatStudio
                         fit = "scale=" + tw + ":" + th
                             + ":force_original_aspect_ratio=decrease,pad="
                             + tw + ":" + th
-                            + ":(ow-iw)/2:(oh-ih)/2:color=0x072C1E";
+                            + ":(ow-iw)/2:(oh-ih)/2:color=0x043D1E";
                     else
                         fit = "scale=" + tw + ":" + th
                             + ":force_original_aspect_ratio=increase,crop="
@@ -2527,6 +2541,8 @@ namespace BanshkhaliJamaatStudio
                     // AND apply our transpose (double rotation); the
                     // transpose below is the single rotation, exactly
                     // as in export.
+                    string grade = FfmpegVideo.BrightGradeFilter(_videoOpt);
+                    if (grade.Length > 0) fit = fit + "," + grade;
                     string args = "-y -noautorotate -ss " + pos.ToString("0.###",
                         System.Globalization.CultureInfo.InvariantCulture)
                         + " -i \"" + path + "\" -frames:v 1 -vf \""
@@ -2994,6 +3010,10 @@ namespace BanshkhaliJamaatStudio
                 LowerStart = o.LowerStart, LowerDur = o.LowerDur,
                 TickerOn = o.TickerOn, LogoShine = o.LogoShine,
                 PersistentStrap = o.PersistentStrap,
+                BrightGrade = o.BrightGrade, BrightLevel = o.BrightLevel,
+                BrightMigrated = o.BrightMigrated,
+                LogoLeftMigrated = o.LogoLeftMigrated,
+                PanelStayMigrated = o.PanelStayMigrated,
                 IntroSetting = o.IntroSetting, OutroSetting = o.OutroSetting,
                 HeadlineDur = o.HeadlineDur, LocatorDur = o.LocatorDur };
         }
