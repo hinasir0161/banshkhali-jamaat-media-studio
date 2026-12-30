@@ -1,0 +1,267 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace BanshkhaliJamaatStudio
+{
+    public partial class MainForm
+    {
+        void ShowSettings()
+        {
+            ClearContent();
+            Heading("Settings", 14);
+            int y = 58;
+            var boxes = new System.Collections.Generic.Dictionary<string, TextBox>();
+
+            for (int org = 0; org < 3; org++) {
+                int captured = org;
+                var h = new Label {
+                    Text = Orgs.Names[org], Location = new Point(24, y), AutoSize = true,
+                    Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = Renderer.Green2
+                };
+                _content.Controls.Add(h); y += 30;
+                _content.Controls.Add(new Label {
+                    Text = "Facebook Page-এর নাম (ফুটারে বসবে):",
+                    Location = new Point(24, y), Width = 300
+                });
+                var pageBox = new TextBox {
+                    Location = new Point(330, y), Width = 360, Text = PageName(org)
+                };
+                boxes["PageName" + org] = pageBox;
+                _content.Controls.Add(pageBox); y += 34;
+                _content.Controls.Add(new Label {
+                    Text = "Facebook Page-এর লিংক:",
+                    Location = new Point(24, y), Width = 300
+                });
+                var linkBox = new TextBox {
+                    Location = new Point(330, y), Width = 360,
+                    Text = IniFile.Get(_settings, "PageLink" + org, "")
+                };
+                boxes["PageLink" + org] = linkBox;
+                _content.Controls.Add(linkBox); y += 38;
+                string logoSetting = IniFile.Get(_settings, "Logo" + org, "");
+                _content.Controls.Add(new Label {
+                    Text = "লোগো: " + (logoSetting.Length > 0 ? logoSetting : "ডিফল্ট লোগো"),
+                    Location = new Point(24, y), Width = 420, ForeColor = Color.Gray
+                });
+                ActionButton("লোগো বদলান", 460, y - 6, 130, (s, e) => {
+                    using (var dlg = new OpenFileDialog { Filter = "ছবি|*.png;*.jpg;*.jpeg" }) {
+                        if (dlg.ShowDialog() != DialogResult.OK) return;
+                        string dir = Path.Combine(_baseDir, "data", "logos");
+                        Directory.CreateDirectory(dir);
+                        string dest = Path.Combine(dir, "org" + captured + Path.GetExtension(dlg.FileName));
+                        File.Copy(dlg.FileName, dest, true);
+                        _settings["Logo" + captured] = Path.Combine("data", "logos", Path.GetFileName(dest));
+                        SaveSettings();
+                        Image old;
+                        if (_orgLogos.TryGetValue(captured, out old)) { _orgLogos.Remove(captured); old.Dispose(); }
+                        MessageBox.Show("লোগো বদলানো হয়েছে।");
+                        ShowSettings();
+                    }
+                });
+                ActionButton("ডিফল্ট লোগো", 600, y - 6, 130, (s, e) => {
+                    _settings["Logo" + captured] = "";
+                    SaveSettings();
+                    Image old;
+                    if (_orgLogos.TryGetValue(captured, out old)) { _orgLogos.Remove(captured); old.Dispose(); }
+                    ShowSettings();
+                });
+                y += 48;
+            }
+
+            _content.Controls.Add(new Label {
+                Text = "ডিফল্ট সেভ ফোল্ডার:", Location = new Point(24, y), Width = 300
+            });
+            var folderBox = new TextBox {
+                Location = new Point(330, y), Width = 360,
+                Text = IniFile.Get(_settings, "SaveFolder", "")
+            };
+            boxes["SaveFolder"] = folderBox;
+            _content.Controls.Add(folderBox);
+            ActionButton("বেছে নিন", 700, y - 4, 110, (s, e) => {
+                using (var dlg = new FolderBrowserDialog())
+                    if (dlg.ShowDialog() == DialogResult.OK) folderBox.Text = dlg.SelectedPath;
+            });
+            y += 40;
+            _content.Controls.Add(new Label {
+                Text = "ডিফল্ট কার্ড সাইজ:", Location = new Point(24, y), Width = 300
+            });
+            var sizeCombo = new ComboBox {
+                Location = new Point(330, y), Width = 220, DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            sizeCombo.Items.AddRange(new object[] { "Landscape 1280×787", "বর্গ 1080×1080" });
+            sizeCombo.SelectedIndex = IniFile.Get(_settings, "DefaultSize", "0") == "1" ? 1 : 0;
+            _content.Controls.Add(sizeCombo);
+            y += 48;
+
+            ActionButton("Settings সেভ করুন", 24, y, 200, (s, e) => {
+                foreach (var kv in boxes) _settings[kv.Key] = kv.Value.Text.Trim();
+                _settings["DefaultSize"] = sizeCombo.SelectedIndex.ToString();
+                SaveSettings();
+                MessageBox.Show("Settings সেভ হয়েছে।");
+            }, primary: true);
+            y += 60;
+
+            // ----- পদবি তালিকা সম্পাদনা -----
+            var th = new Label {
+                Text = "পদবির তালিকা — " + Orgs.Names[_org] +
+                       "  (নাম ও ছবি নিজে বসান; ড্রপডাউনে সিলেক্ট করলেই চলে আসবে)",
+                Location = new Point(24, y), AutoSize = true,
+                Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = Renderer.Green2
+            };
+            _content.Controls.Add(th); y += 34;
+            var list = new ListBox { Location = new Point(24, y), Width = 300, Height = 220 };
+            foreach (var entry in _titles.ForOrg(_org)) list.Items.Add(entry.Title);
+            _content.Controls.Add(list);
+            var titleBox = new TextBox { Location = new Point(340, y), Width = 300 };
+            var nameBox = new TextBox { Location = new Point(340, y + 40), Width = 300 };
+            var photoLabel = new Label {
+                Location = new Point(340, y + 80), Width = 300, ForeColor = Color.Gray,
+                Text = "ছবি: নেই"
+            };
+            _content.Controls.Add(new Label { Text = "পদবি:", Location = new Point(340, y - 22), AutoSize = true });
+            _content.Controls.Add(titleBox);
+            _content.Controls.Add(new Label { Text = "নাম:", Location = new Point(340, y + 18), AutoSize = true });
+            _content.Controls.Add(nameBox);
+            _content.Controls.Add(photoLabel);
+            string pendingPhoto = "";
+            list.SelectedIndexChanged += (s, e) => {
+                int i = list.SelectedIndex;
+                if (i < 0) return;
+                var entry = _titles.ForOrg(_org)[i];
+                titleBox.Text = entry.Title;
+                nameBox.Text = entry.Name;
+                pendingPhoto = entry.PhotoPath;
+                photoLabel.Text = "ছবি: " + (entry.PhotoPath.Length > 0
+                    ? Path.GetFileName(entry.PhotoPath) : "নেই");
+            };
+            ActionButton("ছবি বেছে নিন", 340, y + 112, 150, (s, e) => {
+                using (var dlg = new OpenFileDialog { Filter = "ছবি|*.jpg;*.jpeg;*.png" }) {
+                    if (dlg.ShowDialog() != DialogResult.OK) return;
+                    string dir = Path.Combine(_baseDir, "data", "photos");
+                    Directory.CreateDirectory(dir);
+                    string dest = Path.Combine(dir,
+                        Guid.NewGuid().ToString("N") + Path.GetExtension(dlg.FileName));
+                    File.Copy(dlg.FileName, dest, true);
+                    pendingPhoto = dest;
+                    photoLabel.Text = "ছবি: " + Path.GetFileName(dest);
+                }
+            });
+            ActionButton("সেভ / যোগ করুন", 340, y + 158, 150, (s, e) => {
+                if (titleBox.Text.Trim().Length == 0) {
+                    MessageBox.Show("পদবি লিখুন।"); return;
+                }
+                int i = list.SelectedIndex;
+                TitleEntry entry;
+                if (i >= 0 && _titles.ForOrg(_org)[i].Title == titleBox.Text.Trim()) {
+                    entry = _titles.ForOrg(_org)[i];
+                } else {
+                    entry = new TitleEntry();
+                    _titles.ForOrg(_org).Add(entry);
+                    list.Items.Add(titleBox.Text.Trim());
+                }
+                entry.Title = titleBox.Text.Trim();
+                entry.Name = nameBox.Text.Trim();
+                entry.PhotoPath = pendingPhoto;
+                SaveTitles();
+                MessageBox.Show("সেভ হয়েছে।");
+            }, primary: true);
+            ActionButton("বাদ দিন", 500, y + 158, 110, (s, e) => {
+                int i = list.SelectedIndex;
+                if (i < 0) return;
+                _titles.ForOrg(_org).RemoveAt(i);
+                list.Items.RemoveAt(i);
+                SaveTitles();
+            });
+            y += 248;
+
+            // ----- update -----
+            var uh = new Label {
+                Text = "আপডেট (বর্তমান সংস্করণ v" + AppInfo.Version + ")",
+                Location = new Point(24, y), AutoSize = true,
+                Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = Renderer.Green2
+            };
+            _content.Controls.Add(uh); y += 36;
+            var status = new Label {
+                Text = "ইন্টারনেট না থাকলেও সফটওয়্যার পুরোপুরি চলবে।",
+                Location = new Point(24, y), Width = 700, ForeColor = Color.Gray
+            };
+            _content.Controls.Add(status); y += 32;
+            ActionButton("আপডেট চেক করুন", 24, y, 200, (s, e) => CheckUpdate(status), primary: true);
+        }
+
+        void CheckUpdate(Label status)
+        {
+            status.Text = "আপডেট চেক হচ্ছে…";
+            var thread = new Thread(() => {
+                try {
+                    string url = IniFile.Get(_settings, "UpdateManifestUrl", AppInfo.DefaultManifestUrl);
+                    var manifest = UpdateCore.FetchManifest(url);
+                    if (UpdateCore.CompareVersions(manifest.version, AppInfo.Version) <= 0) {
+                        BeginInvoke((Action)(() =>
+                            status.Text = "আপনার সংস্করণই সর্বশেষ (v" + AppInfo.Version + ")।"));
+                        return;
+                    }
+                    BeginInvoke((Action)(() => {
+                        var answer = MessageBox.Show(
+                            "নতুন সংস্করণ v" + manifest.version + " পাওয়া গেছে।\n" +
+                            manifest.notes + "\n\nএখনই আপডেট করবেন? Settings ও প্রজেক্ট ঠিক থাকবে।",
+                            "আপডেট", MessageBoxButtons.YesNo);
+                        if (answer == DialogResult.Yes) DownloadAndApply(manifest, status);
+                        else status.Text = "আপডেট পরে করা যাবে।";
+                    }));
+                } catch {
+                    BeginInvoke((Action)(() =>
+                        status.Text = "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।"));
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        void DownloadAndApply(UpdateManifest manifest, Label status)
+        {
+            status.Text = "ডাউনলোড হচ্ছে…";
+            var thread = new Thread(() => {
+                try {
+                    string tmpZip = Path.Combine(Path.GetTempPath(),
+                        "bj-update-" + manifest.version + ".zip");
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    using (var wc = new WebClient())
+                        wc.DownloadFile(manifest.zipUrl, tmpZip);
+                    if (!UpdateCore.VerifySha256(tmpZip, manifest.sha256))
+                        throw new InvalidDataException("ডাউনলোড করা ফাইল যাচাই হয়নি (SHA-256 মেলেনি)।");
+                    string staging = Path.Combine(Path.GetTempPath(), "bj-update-staging");
+                    string srcDir = UpdateCore.ExtractUpdate(tmpZip, staging);
+                    // backup current exe, then swap in new files (settings/data untouched)
+                    string exePath = Path.Combine(_baseDir, AppInfo.ExeName);
+                    string backupDir = Path.Combine(_baseDir, "backup-v" + AppInfo.Version);
+                    Directory.CreateDirectory(backupDir);
+                    File.Copy(exePath, Path.Combine(backupDir, AppInfo.ExeName), true);
+                    string oldExe = exePath + ".old";
+                    if (File.Exists(oldExe)) File.Delete(oldExe);
+                    File.Move(exePath, oldExe);
+                    foreach (string file in Directory.GetFiles(srcDir)) {
+                        string name = Path.GetFileName(file);
+                        if (name.Equals("settings.ini", StringComparison.OrdinalIgnoreCase)) continue;
+                        File.Copy(file, Path.Combine(_baseDir, name), true);
+                    }
+                    BeginInvoke((Action)(() => {
+                        MessageBox.Show("আপডেট হয়ে গেছে। সফটওয়্যার আবার চালু হচ্ছে…");
+                        Process.Start(exePath);
+                        Application.Exit();
+                    }));
+                } catch (Exception ex) {
+                    BeginInvoke((Action)(() =>
+                        status.Text = "আপডেট হয়নি: " + ex.Message + " আগের সংস্করণই চলবে।"));
+                }
+            });
+            thread.IsBackground = true;
+            thread.Start();
+        }
+    }
+}

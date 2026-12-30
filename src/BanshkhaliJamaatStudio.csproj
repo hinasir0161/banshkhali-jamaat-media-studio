@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <Prefer32Bit>true</Prefer32Bit>
+    <AssemblyName>Banshkhali Jamaat Media Studio</AssemblyName>
+    <RootNamespace>BanshkhaliJamaatStudio</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <Deterministic>true</Deterministic>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <Version>0.1.0</Version>
+    <Product>Banshkhali Jamaat Media Studio</Product>
+    <Company>Banshkhali Jamaat</Company>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="System.Runtime.Serialization" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\assets\logo.png" LogicalName="logo.png" />
+    <EmbeddedResource Include="..\assets\NotoSansBengali-Black.ttf" LogicalName="NotoSansBengali-Black.ttf" />
+    <EmbeddedResource Include="..\assets\NotoSansBengali-ExtraBold.ttf" LogicalName="NotoSansBengali-ExtraBold.ttf" />
+    <EmbeddedResource Include="..\assets\NotoSansBengali-Bold.ttf" LogicalName="NotoSansBengali-Bold.ttf" />
+    <EmbeddedResource Include="..\assets\NotoSansBengali-SemiBold.ttf" LogicalName="NotoSansBengali-SemiBold.ttf" />
+    <EmbeddedResource Include="..\assets\NotoSansBengali-Medium.ttf" LogicalName="NotoSansBengali-Medium.ttf" />
+    <EmbeddedResource Include="..\assets\NotoSansBengali-Regular.ttf" LogicalName="NotoSansBengali-Regular.ttf" />
+    <EmbeddedResource Include="..\assets\NotoSerifBengali-Black.ttf" LogicalName="NotoSerifBengali-Black.ttf" />
+  </ItemGroup>
+</Project>
