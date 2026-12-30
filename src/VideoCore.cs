@@ -350,6 +350,50 @@ namespace BanshkhaliJamaatStudio
                     start = 0; end = -1; break;
             }
         }
+        /* Phase 5 preview fidelity: no clip yet = static identity
+           preview (-1), never a fake t=2 timed frame. This is what
+           makes the intro/wide title-card preview reachable. */
+        public static double PreviewTimeFor(bool hasClip, double mainT)
+        { return hasClip ? Math.Max(0, mainT) : -1; }
+        /* Ticker scroll maths shared by export graph + preview:
+           speed clamp and offset mirror LayerOverlay exactly. */
+        public static double TickerSpeed(int stripWidth)
+        { return Math.Max(70, Math.Min(120, Math.Max(2, stripWidth) / 18.0)); }
+        public static double TickerOffset(double t, int stripWidth)
+        {
+            int tw = Math.Max(2, stripWidth);
+            if (t < 0) t = 0;
+            double x = (t * TickerSpeed(tw)) % tw;
+            return x < 0 ? x + tw : x;
+        }
+        /* Layer animation approximation for the WMP overlay, mirroring
+           LayerOverlay easings: returns dx/dy px + alpha 0..1 + scale.
+           Animation off / backdrop = identity (timing still applies). */
+        public static void LayerAnim(string kind, double t, double start,
+            double end, bool animation, int layerW, int layerH,
+            out double dx, out double dy, out double alpha, out double scale)
+        {
+            dx = 0; dy = 0; alpha = 1; scale = 1;
+            if (!animation || kind == "backdrop" || t < 0) return;
+            double uIn = Clamp01D((t - start) / 0.5);
+            double uOut = end > 0 ? Clamp01D((end - t) / 0.5) : 1;
+            alpha = Math.Min(uIn, uOut);
+            double eIn = Math.Pow(1 - uIn, 3), eOut = Math.Pow(1 - uOut, 3);
+            if (kind != null && (kind.StartsWith("speaker") || kind == "lower"))
+                dx = -(eIn + eOut) * (layerW + 100);
+            else if (kind == "panel" || kind == "footer" || kind == "strip")
+                dy = Math.Min(layerH, 140) * (eIn + eOut);
+            else if (kind == "header")
+                dy = -Math.Min(layerH, 120) * (eIn + eOut);
+            else if (kind == "titletext")
+                dy = 60 * (eIn + eOut);
+            else if (kind == "chip" || kind == "badge")
+                scale = (0.6 + 0.4 * (1 - eIn)) * (0.6 + 0.4 * (1 - eOut));
+            else if (kind == "ticker" || kind == "tickerbar")
+                alpha = Clamp01D(t / 0.5);
+        }
+        static double Clamp01D(double v)
+        { return v < 0 ? 0 : v > 1 ? 1 : v; }
         public static bool VisibleAt(double start, double end, double t)
         {
             if (t < 0) return true; // static design preview: show all
@@ -378,6 +422,24 @@ namespace BanshkhaliJamaatStudio
                         && VisibleAt(sp.Start, sp.End, t))
                         parts.Add("speaker" + i);
                 }
+            // Phase 5: during in/out transitions the overlay must
+            // refresh per ~100ms bucket, not only at boundaries.
+            if (opt != null && opt.Animation && t >= 0) {
+                bool transitioning = false;
+                foreach (string kind in spec.Layers) {
+                    double s, e;
+                    WindowFor(designId, kind, opt, quoteSeconds, out s, out e);
+                    if ((t >= s && t < s + 0.5) || (e > 0 && t > e - 0.5 && t < e))
+                        transitioning = true;
+                }
+                if (speakers != null) foreach (var sp in speakers)
+                    if (sp != null && ((t >= sp.Start && t < sp.Start + 0.5)
+                        || (t > sp.End - 0.5 && t < sp.End)))
+                        transitioning = true;
+                if (transitioning)
+                    parts.Add("anim" + (int)Math.Floor(t * 10));
+                if (opt.TickerOn) parts.Add("tick" + (int)Math.Floor(t * 4));
+            }
             return string.Join(",", parts.ToArray());
         }
         public static string VisibleLabel(string designId,
@@ -391,7 +453,9 @@ namespace BanshkhaliJamaatStudio
                 if (p == "panel" || p == "header" || p == "footer"
                     || p == "titletext" || p == "shade") names.Add("হেডলাইন/প্যানেল");
                 else if (p == "chip") names.Add("তারিখ/স্থান");
-                else if (p == "ticker") names.Add("টিকার");
+                else if (p == "ticker" || p == "tickerbar") names.Add("টিকার");
+                else if (p == "badge") names.Add("তারিখ/স্থান");
+                else if (p == "backdrop") names.Add("পটভূমি");
                 else if (p == "logo") names.Add("লোগো");
                 else if (p.StartsWith("speaker")) {
                     int idx;
@@ -764,7 +828,7 @@ namespace BanshkhaliJamaatStudio
                     int viewW = Math.Max(200, spec.W - l.X);
                     int tw = Math.Max(2, l.W);
                     int copies = viewW / tw + 2; // n*tw >= tw+viewW
-                    double speed = Math.Max(70, Math.Min(120, tw / 18.0)); // readable Bengali pace
+                    double speed = VideoTiming.TickerSpeed(tw); // shared with preview
                     string cropX = "mod(t*" + N(speed) + "\\," + tw + ")";
                     var splitOut = new StringBuilder();
                     var stackIn = new StringBuilder();
@@ -1148,22 +1212,33 @@ namespace BanshkhaliJamaatStudio
         {
             var r = new ProbeResult();
             if (string.IsNullOrEmpty(ffmpegStderr)) return r;
-            r.HasAudio = ffmpegStderr.Contains("Audio:");
-            int i = ffmpegStderr.IndexOf("Duration:");
-            if (i >= 0) {
-                string part = ffmpegStderr.Substring(i + 9,
-                    Math.Min(12, ffmpegStderr.Length - i - 9)).Trim();
-                TimeSpan ts;
-                if (TimeSpan.TryParse(part, out ts)) r.Duration = ts.TotalSeconds;
-            }
-            int i2 = ffmpegStderr.IndexOf("Video:");
-            if (i2 >= 0) {
-                string tail = ffmpegStderr.Substring(i2);
-                var m = System.Text.RegularExpressions.Regex.Match(tail, @"(\d{2,5})x(\d{2,5})");
-                if (m.Success) {
-                    int.TryParse(m.Groups[1].Value, out r.Width);
-                    int.TryParse(m.Groups[2].Value, out r.Height);
+            // Phase 5 (M4): anchor to real Stream/Duration lines so
+            // metadata text containing "Audio:"/"1920x1080" cannot
+            // fake a stream or dimensions.
+            foreach (string rawLine in ffmpegStderr.Split('\n')) {
+                string line = rawLine.Trim();
+                if (line.StartsWith("Stream #") || line.StartsWith("Stream:")) {
+                    if (line.Contains(": Audio:")) r.HasAudio = true;
+                    if (r.Width == 0 && line.Contains(": Video:")) {
+                        var m = System.Text.RegularExpressions.Regex.Match(
+                            line, @",\s*(\d{2,5})x(\d{2,5})(?:[\s,\[]|$)");
+                        if (m.Success) {
+                            int.TryParse(m.Groups[1].Value, out r.Width);
+                            int.TryParse(m.Groups[2].Value, out r.Height);
+                        }
+                    }
                 }
+            }
+            var dur = System.Text.RegularExpressions.Regex.Match(ffmpegStderr,
+                @"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)");
+            if (dur.Success) {
+                double hh, mm2, ss;
+                if (double.TryParse(dur.Groups[1].Value, out hh)
+                    && double.TryParse(dur.Groups[2].Value, out mm2)
+                    && double.TryParse(dur.Groups[3].Value,
+                        System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out ss))
+                    r.Duration = hh * 3600 + mm2 * 60 + ss;
             }
             var rot = System.Text.RegularExpressions.Regex.Match(ffmpegStderr,
                 @"rotate\s*:\s*(-?\d+)");
@@ -1243,6 +1318,11 @@ namespace BanshkhaliJamaatStudio
             if (etaSec < 0) return "আনুমানিক বাকি সময়: হিসাব হচ্ছে…";
             long s = (long)Math.Ceiling(etaSec);
             if (s < 60) return "আনুমানিক বাকি সময়: " + BengaliDate.Digits(s.ToString()) + " সেকেন্ড";
+            if (s >= 3600) {
+                long h = s / 3600, mm = (s % 3600) / 60;
+                return "আনুমানিক বাকি সময়: " + BengaliDate.Digits(h.ToString())
+                    + " ঘণ্টা " + BengaliDate.Digits(mm.ToString()) + " মিনিট";
+            }
             long m = s / 60, r = s % 60;
             return "আনুমানিক বাকি সময়: " + BengaliDate.Digits(m.ToString()) + " মিনিট "
                  + BengaliDate.Digits(r.ToString()) + " সেকেন্ড";

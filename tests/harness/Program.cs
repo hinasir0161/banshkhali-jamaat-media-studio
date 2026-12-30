@@ -204,8 +204,8 @@ class Harness
             if (fd.Hint == null || fd.Hint.Length == 0) allMeta = false;
         }
         Check("all fields have limit+hint or date", allMeta);
-        Check("date picker fields present (news20+cards3+video11+notices8)",
-            dateFields == 42);
+        Check("date picker fields present (news20+cards3+video10+notices8)",
+            dateFields == 41);
         int hLimit = 0, nameLimit = 0, chipLimit = 0, bodyLimit = 0, thumbLimit = 0;
         foreach (var fd in Catalog.ById("news").Fields) {
             if (fd.Key == "h1") hLimit = fd.MaxLen;
@@ -876,7 +876,7 @@ class Harness
             SingleInstance.MayRun(true) && !SingleInstance.MayRun(false));
         Check("single instance mutex name stable",
             SingleInstance.MutexName.Contains("BanshkhaliJamaatMediaStudio"));
-        Check("version 0.9.3", AppInfo.Version == "0.9.3");
+        Check("version 0.9.4", AppInfo.Version == "0.9.4");
 
 
         // ================= v0.9.0 glitch phase (Phase 4) =================
@@ -1207,6 +1207,111 @@ class Harness
             oldProg != null && oldProg.Type == "blood"
             && oldProg.Fields["h1"] == "রক্তদান"
             && !oldProg.Fields.ContainsKey("time"));
+
+
+        // ===== v0.9.4 audit phase 5: preview fidelity + coverage =====
+        Check("preview no clip = static -1",
+            VideoTiming.PreviewTimeFor(false, 2) == -1);
+        Check("preview with clip = main t",
+            VideoTiming.PreviewTimeFor(true, 3.5) == 3.5
+            && VideoTiming.PreviewTimeFor(true, -2) == 0);
+        Check("ticker speed clamp",
+            VideoTiming.TickerSpeed(600) == 70
+            && VideoTiming.TickerSpeed(1800) == 100
+            && VideoTiming.TickerSpeed(6000) == 120);
+        Check("ticker offset wraps period",
+            Math.Abs(VideoTiming.TickerOffset(0, 1800)) < 0.001
+            && Math.Abs(VideoTiming.TickerOffset(18, 1800)) < 0.001
+            && VideoTiming.TickerOffset(9, 1800) == 900);
+        {
+            double dx, dy, al, sc;
+            VideoTiming.LayerAnim("speaker0", 5.8, 5.8, 11.8, true,
+                800, 104, out dx, out dy, out al, out sc);
+            Check("layeranim speaker at start off-left alpha0",
+                dx == -900 && al == 0);
+            VideoTiming.LayerAnim("speaker0", 8, 5.8, 11.8, true,
+                800, 104, out dx, out dy, out al, out sc);
+            Check("layeranim speaker hold identity",
+                dx == 0 && al == 1 && sc == 1);
+            VideoTiming.LayerAnim("panel", 0.65, 0.4, 5.4, true,
+                1080, 380, out dx, out dy, out al, out sc);
+            Check("layeranim panel mid-rise",
+                dy > 0 && dy < 140 && al > 0 && al < 1);
+            VideoTiming.LayerAnim("panel", 2, 0.4, 5.4, false,
+                1080, 380, out dx, out dy, out al, out sc);
+            Check("layeranim off identity", dy == 0 && al == 1);
+            VideoTiming.LayerAnim("chip", 0.25, 0, 3.5, true,
+                400, 60, out dx, out dy, out al, out sc);
+            Check("layeranim chip pop scale<1", sc > 0.6 && sc < 1);
+        }
+        {
+            var opt = new VideoOptionsData { TickerOn = true };
+            string lab = VideoTiming.VisibleLabel("video-wide-news", opt,
+                new List<SpeakerEntry>(), 6, 2);
+            Check("label includes tickerbar as ticker", lab.Contains("টিকার"));
+            string sig1 = VideoTiming.VisibleSignature("video-wide-news",
+                opt, new List<SpeakerEntry>(), 6, 0.45);
+            string sig2 = VideoTiming.VisibleSignature("video-wide-news",
+                opt, new List<SpeakerEntry>(), 6, 0.55);
+            Check("signature anim bucket changes in transition",
+                sig1 != sig2 && sig1.Contains("anim"));
+            string sigA = VideoTiming.VisibleSignature("video-wide-news",
+                opt, new List<SpeakerEntry>(), 6, 2.0);
+            string sigB = VideoTiming.VisibleSignature("video-wide-news",
+                opt, new List<SpeakerEntry>(), 6, 2.3);
+            Check("signature ticker bucket advances", sigA != sigB);
+        }
+        Check("eta hours", FfmpegVideo.FormatEta(5400).Contains("ঘণ্টা"));
+        {
+            // probe anchored to Stream lines (metadata cannot fake)
+            string fake = "Metadata:\n  comment: Audio: 1920x1080\n"
+                + "Duration: 00:01:40.00, start: 0\n"
+                + "Stream #0:0: Video: h264, yuv420p, 848x478, 30 fps\n";
+            var pr = FfmpegVideo.ParseProbe(fake);
+            Check("probe metadata fake rejected",
+                !pr.HasAudio && pr.Width == 848 && pr.Height == 478
+                && Math.Abs(pr.Duration - 100) < 0.01);
+            string real = "Duration: 100:00:00.00\n"
+                + "Stream #0:0: Video: h264, 1920x1080 [SAR 1:1]\n"
+                + "Stream #0:1: Audio: aac, 48000 Hz\n";
+            var pr2 = FfmpegVideo.ParseProbe(real);
+            Check("probe real streams + 100h",
+                pr2.HasAudio && pr2.Width == 1920
+                && Math.Abs(pr2.Duration - 360000) < 0.01);
+        }
+        {
+            int measures = 0;
+            string longText = new string('ক', 200);
+            string ell5 = TextFit.Ellipsize(longText,
+                t => { measures++; return t.Length * 10f; }, 500);
+            Check("ellipsize binary search few measures",
+                ell5.Length <= 51 && measures < 20);
+            Check("ellipsize tiny width",
+                TextFit.Ellipsize("hello", t => t.Length * 10f, 5) == "…");
+            string nm5, ti5;
+            Check("committee bare em-dash split",
+                TextUtil.SplitCommitteeRow("নাম—আমীর", out nm5, out ti5)
+                && nm5 == "নাম" && ti5 == "আমীর");
+            double nv5;
+            Check("numtext exponent rejected",
+                !NumText.TryParse("1e2", out nv5)
+                && NumText.TryParse("১,৫", out nv5) && nv5 == 1.5);
+            Check("pathguard ads/trailing dot",
+                PathGuard.SamePath(@"C:\a\file.mp4:stream", @"C:\a\file.mp4.")
+                || PathGuard.Normalize("/tmp/file.mp4:stream")
+                    == PathGuard.Normalize("/tmp/file.mp4."));
+        }
+        {
+            // dead-field fixes
+            var vert = Catalog.ById("video-vertical");
+            bool vertDate = false;
+            foreach (var fd5 in vert.Fields) if (fd5.Key == "date") vertDate = true;
+            var wide = Catalog.ById("video-wide");
+            bool wideOutro = false;
+            foreach (var fd6 in wide.Fields) if (fd6.Key == "outro") wideOutro = true;
+            Check("vertical no dead date, wide has outro",
+                !vertDate && wideOutro);
+        }
 
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {

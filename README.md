@@ -6,7 +6,18 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
-Version 0.9.3 (Audit-fix Phase 4 — design diversity/professionalism):
+Version 0.9.4 (Audit-fix Phase 5 — preview fidelity + test coverage):
+no-clip preview is the static identity (intro title card / wide
+programme strap now actually reachable), gallery thumbnails render
+directly at thumb size via Renderer.RenderScaled (no full-size A4
+bitmap on a weak PC), WMP overlay shows scrolling ticker text and
+layer slide/fade/pop animation mirroring export, rotated/framed
+clips preview via framing-accurate frame fallback instead of lying
+WMP, playback auto-advances across clips like export concat,
+timing label truthful (tickerbar/badge, no-clip state), probe
+anchored to Stream lines, ellipsize binary search, dead fields
+removed (vertical date) / added (wide outro). Harness 293/293.
+Previous: 0.9.3 design diversity:
 the 20 news/programme cards are no longer one template with a swapped
 kicker — each category has its own composition inside the green/paper/
 gold identity (rally full-bleed overlay, statement text-first with

@@ -291,7 +291,8 @@ namespace BanshkhaliJamaatStudio
                 g.Clear(Color.Transparent);
                 var kinds = new List<string>();
                 foreach (string kind in spec.Layers) {
-                    if (kind == "ticker" || kind == "logo") continue;
+                    if (kind == "logo") continue;
+                    if (kind == "ticker" && !opt.TickerOn) continue;
                     if (kind == "tickerbar" && !opt.TickerOn) continue;
                     double st, en;
                     VideoTiming.WindowFor(typeId, kind, opt, quoteSec,
@@ -306,9 +307,45 @@ namespace BanshkhaliJamaatStudio
                             kinds.Add("speaker" + i);
                     }
                 if (opt.LogoOn) kinds.Add("logo");
-                foreach (string kind in kinds)
-                    using (var layer = Renderer.VideoFrame(typeId, input, kind))
-                        g.DrawImage(layer, 0, 0);
+                foreach (string kind in kinds) {
+                    if (kind == "ticker") {
+                        int stripH = typeId == "video-press" ? 86 : 64;
+                        Renderer.DrawTickerPreview(g, input, spec.W,
+                            spec.H - stripH, stripH);
+                        continue;
+                    }
+                    double st2, en2;
+                    if (kind.StartsWith("speaker")) {
+                        int idx; int.TryParse(kind.Substring(7), out idx);
+                        st2 = input.Speakers[idx].Start;
+                        en2 = input.Speakers[idx].End;
+                    } else VideoTiming.WindowFor(typeId, kind, opt,
+                        quoteSec, out st2, out en2);
+                    double dx, dy, alpha, scale;
+                    VideoTiming.LayerAnim(kind, t, st2, en2, opt.Animation,
+                        spec.W, spec.H, out dx, out dy, out alpha, out scale);
+                    using (var layer = Renderer.VideoFrame(typeId, input, kind)) {
+                        if (alpha >= 0.999 && dx == 0 && dy == 0 && scale == 1)
+                            g.DrawImage(layer, 0, 0);
+                        else {
+                            var cm = new System.Drawing.Imaging.ColorMatrix();
+                            cm.Matrix33 = (float)Math.Max(0, Math.Min(1, alpha));
+                            using (var ia = new System.Drawing.Imaging.ImageAttributes()) {
+                                ia.SetColorMatrix(cm);
+                                float w2 = (float)(layer.Width * scale);
+                                float h2 = (float)(layer.Height * scale);
+                                g.DrawImage(layer,
+                                    new Rectangle(
+                                        (int)Math.Round(dx + (layer.Width - w2) / 2),
+                                        (int)Math.Round(dy + (layer.Height - h2) / 2),
+                                        Math.Max(1, (int)Math.Round(w2)),
+                                        Math.Max(1, (int)Math.Round(h2))),
+                                    0, 0, layer.Width, layer.Height,
+                                    GraphicsUnit.Pixel, ia);
+                            }
+                        }
+                    }
+                }
             }
             return bmp;
         }
@@ -407,7 +444,8 @@ namespace BanshkhaliJamaatStudio
                     if (sp != null && (TextUtil.IsPlaceholder(sp.Name)
                         || TextUtil.IsPlaceholder(sp.Title)))
                         hits.Add("বক্তার নাম/পদবি");
-            if (PageName(_org).Trim().Length == 0
+            if ((PageName(_org).Trim().Length == 0
+                    && IniFile.Get(_settings, "PageLink" + _org, "").Trim().Length == 0)
                 || TextUtil.IsPlaceholder(PageName(_org)))
                 hits.Add("ফেসবুক পেজের নাম (Settings)");
             if (hits.Count == 0) return true;
@@ -434,12 +472,13 @@ namespace BanshkhaliJamaatStudio
             return copy;
         }
         /* Playhead position on the main footage timeline (all clips
-           joined, intro card excluded). No clip yet: 2s demo point so
-           headline + first name are visible in the design preview. */
+           joined, intro card excluded). Phase 5: no clip yet = -1
+           static identity preview (intro/wide title card reachable),
+           not a fake t=2 timed frame. */
         double MainPreviewTime()
         {
             var clip = PreviewClip();
-            if (clip == null) return 2;
+            if (clip == null) return VideoTiming.PreviewTimeFor(false, 0);
             double t = 0;
             foreach (var c in _clips) {
                 if (c == clip) break;
@@ -450,7 +489,7 @@ namespace BanshkhaliJamaatStudio
             double end = ClipEnd(clip);
             if (end > clip.TrimStart)
                 within = Math.Min(within, end - clip.TrimStart);
-            return Math.Max(0, t + within);
+            return VideoTiming.PreviewTimeFor(true, t + within);
         }
         string QuoteTextCurrent()
         {
@@ -1425,7 +1464,7 @@ namespace BanshkhaliJamaatStudio
             _fillCombo = OptCombo(80, y, 244,
                 new[] { "ফ্রেম ভরিয়ে (মাঝখান crop)",
                     "ঝাপসা পেছনসহ পুরোটা (blur fill)",
-                    "পুরোটা দেখিয়ে (কালো বার)",
+                    "পুরোটা দেখিয়ে (সবুজ বার)",
                     "crop — মাথা/উপর রাখুন", "crop — নিচ রাখুন" },
                 _videoOpt.Framing, idx => {
                     _videoOpt.Framing = idx;
@@ -2224,10 +2263,15 @@ namespace BanshkhaliJamaatStudio
                     || (end > clip.TrimStart && _previewPos >= end - 0.05))
                     _previewPos = clip.TrimStart;
                 _previewPlaying = true;
+                // Phase 5: WMP ignores rotation/framing — use the
+                // framing-accurate frame fallback instead of lying.
+                bool wmpHonest = clip.Rotate == 0 && _videoOpt.Framing == 0;
+                if (!wmpHonest)
+                    ShowPreviewBadge("ঘোরানো/ফ্রেমিংসহ প্রিভিউ — ফ্রেম ধরে দেখানো হচ্ছে (export-এর মতো)", false);
                 _lastFallbackTick = DateTime.MinValue; // M22 clock reset
                 _playBtn.Text = "⏸ থামান";
                 ApplyWmpAudio();
-                if (_wmpOk) {
+                if (_wmpOk && wmpHonest) {
                     if (_wmpHost != null) _wmpHost.Visible = true;
                     if (_overlay != null) _overlay.Visible = true;
                     try {
@@ -2311,11 +2355,27 @@ namespace BanshkhaliJamaatStudio
             }
             PreviewTick();
         }
+        /* Phase 5: playback follows export concatenation — at a
+           clip's trim end, advance to the next clip and keep playing. */
+        bool AdvancePreviewClip()
+        {
+            int i = _clips.IndexOf(PreviewClip());
+            if (i < 0 || i + 1 >= _clips.Count) return false;
+            _previewPlaying = false; // SetPreviewClip resets cleanly
+            SetPreviewClip(i + 1);
+            _previewPos = _clips[i + 1].TrimStart;
+            TogglePlay();
+            return true;
+        }
         void PreviewTick()
         {
             if (_previewPanel == null || _type == null || _type.Module != "video") return;
             var clip = PreviewClip();
-            if (clip == null) return;
+            if (clip == null) {
+                if (_timingLabel != null)
+                    _timingLabel.Text = "ক্লিপ যোগ করলে সময় অনুযায়ী হেডলাইন ও নাম আসবে-যাবে (আনুমানিক)";
+                return;
+            }
             double end = ClipEnd(clip);
             if (_wmpOk && _wmpOcx != null) {
                 // M-32: apply the pending seek/play once media opens
@@ -2342,7 +2402,7 @@ namespace BanshkhaliJamaatStudio
                         if (_previewPlaying && playState == 8) {
                             _previewPos = end > clip.TrimStart
                                 ? end : _previewPos;
-                            PausePreview();
+                            if (!AdvancePreviewClip()) PausePreview();
                             return;
                         }
                     } catch { }
@@ -2356,7 +2416,7 @@ namespace BanshkhaliJamaatStudio
                     && _previewPos >= end - 0.03
                     && !_pendingSeek.HasValue) {
                     _previewPos = end;
-                    PausePreview(); // trim-end stop + button reset
+                    if (!AdvancePreviewClip()) PausePreview();
                     return;
                 }
             } else if (_previewPlaying) {
@@ -2370,7 +2430,7 @@ namespace BanshkhaliJamaatStudio
                 _previewPos += Math.Max(0, Math.Min(1.0, dt));
                 if (end > clip.TrimStart && _previewPos >= end) {
                     _previewPos = end;
-                    PausePreview();
+                    if (!AdvancePreviewClip()) PausePreview();
                     return;
                 }
                 ExtractFramePreview();

@@ -34,7 +34,7 @@ namespace BanshkhaliJamaatStudio
                         return s;
                 }
             } catch { }
-            return "0.9.3";
+            return "0.9.4";
         }
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
@@ -186,9 +186,15 @@ namespace BanshkhaliJamaatStudio
         {
             if (string.IsNullOrEmpty(path) || path.Trim().Length == 0) return "";
             try {
-                string full = Path.GetFullPath(path.Trim());
+                string p = path.Trim();
+                // Phase 5: Windows strips trailing dots/spaces and
+                // treats "file:stream" as ADS — normalize both away
+                // so the overwrite guard cannot be bypassed.
+                int ads = p.LastIndexOf(':');
+                if (ads > 1) p = p.Substring(0, ads);
+                string full = Path.GetFullPath(p);
                 return full.TrimEnd(Path.DirectorySeparatorChar,
-                    Path.AltDirectorySeparatorChar);
+                    Path.AltDirectorySeparatorChar, '.', ' ');
             } catch { return path.Trim(); }
         }
         public static bool SamePath(string a, string b)
@@ -732,12 +738,21 @@ namespace BanshkhaliJamaatStudio
         {
             if (text == null) return "";
             if (maxWidth <= 0) return "…";
+            if (measure("…") > maxWidth) return "…";
             if (measure(text) <= maxWidth) return text;
             var elements = TextUtil.Elements(text.TrimEnd());
-            while (elements.Count > 1
-                && measure(string.Join("", elements.ToArray()).TrimEnd() + "…") > maxWidth)
-                elements.RemoveAt(elements.Count - 1);
-            return string.Join("", elements.ToArray()).TrimEnd() + "…";
+            // Phase 5 (M14): binary search longest fitting prefix
+            // instead of re-measuring after every grapheme removal.
+            int lo = 0, hi = elements.Count;
+            while (lo < hi) {
+                int mid = (lo + hi + 1) / 2;
+                string cand = string.Join("",
+                    elements.GetRange(0, mid).ToArray()).TrimEnd() + "…";
+                if (measure(cand) <= maxWidth) lo = mid; else hi = mid - 1;
+            }
+            if (lo == 0) return "…";
+            return string.Join("",
+                elements.GetRange(0, lo).ToArray()).TrimEnd() + "…";
         }
     }
 
@@ -776,9 +791,11 @@ namespace BanshkhaliJamaatStudio
             name = (row ?? "").Trim(); title = "";
             if (name.Length == 0) return false;
             int i = name.IndexOf(" — ");
-            if (i < 0) i = name.LastIndexOf(" - ");
+            int sepLen = 3;
+            if (i < 0) { i = name.IndexOf("—"); sepLen = 1; }
+            if (i < 0) { i = name.LastIndexOf(" - "); sepLen = 3; }
             if (i < 0) return false;
-            title = name.Substring(i + 3).Trim();
+            title = name.Substring(i + sepLen).Trim();
             name = name.Substring(0, i).Trim();
             return name.Length > 0;
         }
@@ -806,6 +823,8 @@ namespace BanshkhaliJamaatStudio
             value = 0;
             string n = NormalizeDigits(s);
             if (n.Length == 0) return false;
+            // Phase 5: "1e2" in a seconds box is a typo, not 100
+            if (n.IndexOf('e') >= 0 || n.IndexOf('E') >= 0) return false;
             return double.TryParse(n,
                 System.Globalization.NumberStyles.Float,
                 System.Globalization.CultureInfo.InvariantCulture,
@@ -1107,10 +1126,10 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("headline2", "শিরোনাম লাইন ২", "দ্বিতীয় লাইন এখানে বসবে"),
                 new FieldDef("quote1", "উক্তি", "“বক্তব্যের মূল উক্তি এখানে বসবে”"),
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
-                new FieldDef("title", "পদবি", title: true),
-                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
+                new FieldDef("title", "পদবি", title: true)) { HasPhoto = false },
             new TypeDef("video-wide", "ওয়াইডস্ক্রিন প্যাকেজ (১৬:৯)", "video", "ভিডিও",
                 new FieldDef("programme", "কর্মসূচির নাম (টাইটেল কার্ডে)", "কর্মসূচির নাম এখানে বসবে"),
+                new FieldDef("outro", "আউট্রোর বড় লেখা", "ধন্যবাদ"),
                 new FieldDef("name", "নাম (লোয়ার থার্ডে)", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),

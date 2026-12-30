@@ -158,3 +158,10 @@ User test steps:
 - [x] Build 0 warnings/errors, exe+ffmpeg PE32 x86
 - [x] Real FFmpeg export video-wide 1920x1080 H.264+AAC 14.7s (tests/output-v093/, intro+main frames)
 - [x] All-51 design proof sheet + stress sheet (PIL mirror, files/design-diversity-proof.jpg) visually inspected; mirror-found overlaps fixed in C# (greetings photo name squeeze, iftar rows, thumbnail/rally placeholder, wide strap vs speaker, song org, intro duplicate bug)
+
+## v0.9.4 audit-fix phase 5 (preview fidelity + test coverage)
+- [x] Harness 293/293 PASS (+21: preview-time static -1, ticker speed/offset wrap, layer-anim speaker/panel/chip/off, label tickerbar, signature anim+ticker buckets, ETA hours, probe metadata-fake rejected + real streams/100h, ellipsize binary-search measure count + tiny width, committee bare em-dash, NumText exponent rejected, PathGuard ADS/trailing-dot, vertical dead date removed + wide outro field)
+- [x] Build 0 warnings/errors, exe PE32 x86
+- [x] Real FFmpeg export video-wide-news ticker ON 1920x1080 H.264+AAC 8.0s (tests/output-v094/, frames t=2 headline+ticker, t=6.5 headline gone ticker continues; proof files/preview-fidelity-proof.jpg)
+- [x] Card smoke PNG 1080x1080 dimension checked (mirror — GDI+ Windows-only)
+- [ ] User PC only: WMP overlay alpha compositing, GDI+ Bengali shaping/bold face, DPI layout, win32 ffmpeg behaviour, locked-file update swap, real phone EXIF/rotation, Pentium speed, RenderScaled thumb visual quality

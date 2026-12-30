@@ -149,17 +149,61 @@ namespace BanshkhaliJamaatStudio
         public static readonly Color SubInk = Color.FromArgb(70, 84, 76);
         public static readonly Color SubLight = Color.FromArgb(200, 214, 203);
 
+        /* Phase 5 scaled-render API: thread-static scale so gallery
+           thumbnails render directly at thumb size (Graphics
+           transform scales every coordinate/font/pen) instead of
+           rendering full-size (A4 = 2480x3508) then downscaling.
+           Export paths never set it (scale 1). */
+        [ThreadStatic] static double _renderScale;
+        static double RenderScale
+        { get { return _renderScale > 0 ? _renderScale : 1.0; } }
+        public static Bitmap RenderScaled(string type, DesignInput d,
+            int maxW, int maxH)
+        {
+            // design canvas size from catalog/spec without rendering
+            int cw, ch;
+            CanvasSizeOf(type, out cw, out ch);
+            double scale = Math.Min((double)maxW / cw, (double)maxH / ch);
+            if (scale >= 1) return Render(type, d);
+            double prev = _renderScale;
+            _renderScale = scale;
+            try { return Render(type, d); }
+            finally { _renderScale = prev; }
+        }
+        public static void CanvasSizeOf(string type, out int w, out int h)
+        {
+            string id = Catalog.MapOldId(type);
+            if (VideoDesigns.IsVideo(id)) {
+                var spec = VideoDesigns.Spec(id); w = spec.W; h = spec.H; return;
+            }
+            switch (id) {
+                case "thumbnail": w = 1280; h = 720; return;
+                case "thumbnail-portrait": w = 1080; h = 1350; return;
+                case "thumbnail-reels": w = 1080; h = 1920; return;
+                case "titlecard": w = 1920; h = 1080; return;
+                case "notice-meeting": case "notice-urgent":
+                case "notice-press": case "notice-condolence":
+                case "notice-programme": case "notice-janaza":
+                case "notice-order": case "notice-invitation":
+                    w = 2480; h = 3508; return;
+                default: w = 1080; h = 1080; return;
+            }
+        }
         static Graphics G(Bitmap bmp)
         {
             var g = Graphics.FromImage(bmp);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.TextRenderingHint = TextRenderingHint.AntiAlias;
+            if (RenderScale != 1.0)
+                g.ScaleTransform((float)RenderScale, (float)RenderScale);
             return g;
         }
         static Bitmap Canvas(int w, int h, Color bg)
         {
-            var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            int sw = Math.Max(2, (int)Math.Round(w * RenderScale));
+            int sh = Math.Max(2, (int)Math.Round(h * RenderScale));
+            var bmp = new Bitmap(sw, sh, PixelFormat.Format32bppArgb);
             using (var g = G(bmp)) g.Clear(bg);
             return bmp;
         }
@@ -1934,7 +1978,7 @@ namespace BanshkhaliJamaatStudio
             if (d.Photo != null) PhotoBox(g, d, box, "");
             else FootagePlaceholder(g, box);
         }
-        static Bitmap TickerBitmap(DesignInput d, int height, float fontSize)
+        public static Bitmap TickerBitmap(DesignInput d, int height, float fontSize)
         {
             string body = d.Get("ticker", "").Trim();
             if (body.Length == 0) body = d.OrgName;
@@ -1953,6 +1997,21 @@ namespace BanshkhaliJamaatStudio
             }
         }
 
+        /* Paused/overlay ticker: same tiled strip + offset maths as
+           export, clipped to the viewport right of the place block. */
+        public static void DrawTickerPreview(Graphics g, DesignInput d,
+            int canvasW, int barY, int barH)
+        {
+            using (var strip = TickerBitmap(d, barH, 36)) {
+                double t = d.PreviewTime < 0 ? 0 : d.PreviewTime;
+                float off = (float)VideoTiming.TickerOffset(t, strip.Width);
+                var state = g.Save();
+                g.SetClip(new RectangleF(304, barY, canvasW - 304, barH));
+                for (float x = 304 - off; x < canvasW; x += strip.Width)
+                    g.DrawImage(strip, x, barY);
+                g.Restore(state);
+            }
+        }
         public static Bitmap VideoFrame(string type, DesignInput d, string kind)
         {
             var spec = VideoDesigns.Spec(type);
@@ -2035,9 +2094,7 @@ namespace BanshkhaliJamaatStudio
                             Rect(g, Gold, 300, H - 64, 4, 64);
                             TextL(g, 40, H - 50, d.Get("place", "বাঁশখালী"), "bold", 30,
                                 Color.White, 240, 1.2f, 21, 1, warn: d);
-                            if (kind == null)
-                                TextL(g, 330, H - 50, d.Get("ticker", ""), "semi", 30,
-                                    Color.White, W - 380, 1.2f, 21, 1, warn: d);
+                            if (kind == null) DrawTickerPreview(g, d, W, H - 64, 64);
                         }
                         if (VisibleKind(type, d, kind, "chip")) DateChip(g, d, Red, 36, 36, W);
                         break;
@@ -2114,9 +2171,7 @@ namespace BanshkhaliJamaatStudio
                             Rect(g, Gold, 300, H - 86, 4, 86);
                             TextL(g, 40, H - 62, "সর্বশেষ", "bold", 32, Color.White,
                                 240, 1.2f, 22, 1);
-                            if (kind == null)
-                                TextL(g, 330, H - 62, d.Get("ticker", ""), "semi", 32,
-                                    Color.White, W - 380, 1.2f, 22, 1, warn: d);
+                            if (kind == null) DrawTickerPreview(g, d, W, H - 86, 86);
                         }
                         if (VisibleKind(type, d, kind, "chip")) DateChip(g, d, Red, 36, 36, W);
                         break;
@@ -2195,6 +2250,14 @@ namespace BanshkhaliJamaatStudio
 
         /* Title / outro card text layer (logo drawn separately so it can
            build up with flip+shine in FFmpeg). */
+        static string CardProgrammeText(DesignInput d)
+        {
+            foreach (string k in new[] { "programme", "headline", "h1" }) {
+                string v = d.Get(k, "").Trim();
+                if (v.Length > 0) return v;
+            }
+            return "কর্মসূচির নাম এখানে বসবে";
+        }
         public static Bitmap VideoCardText(string type, DesignInput d, bool outro)
         {
             var spec = VideoDesigns.Spec(type);
@@ -2211,7 +2274,7 @@ namespace BanshkhaliJamaatStudio
                         y = TextC(g, cx, y + 10, Orgs.Branch[d.Org], "serifblack", 74,
                             Gold, 1700, 1.25f, 48, 1);
                         Rect(g, Gold, cx - 60, y + 30, 120, 3);
-                        TextC(g, cx, y + 58, d.Get("programme", d.Get("headline", "কর্মসূচির নাম এখানে বসবে")),
+                        TextC(g, cx, y + 58, CardProgrammeText(d),
                             "semi", 46, SubLight, 1600, 1.3f, 30, 2, warn: d);
                     } else {
                         float y = TextC(g, cx, 518, d.Get("outro", "ধন্যবাদ"), "serifblack", 92,
@@ -2228,7 +2291,7 @@ namespace BanshkhaliJamaatStudio
                         y = TextC(g, cx, y + 8, Orgs.Branch[d.Org], "serifblack", 56,
                             Gold, 980, 1.25f, 38, 1);
                         Rect(g, Gold, cx - 50, y + 22, 100, 3);
-                        TextC(g, cx, y + 44, d.Get("programme", d.Get("headline", "কর্মসূচির নাম এখানে বসবে")),
+                        TextC(g, cx, y + 44, CardProgrammeText(d),
                             "semi", 38, SubLight, 940, 1.3f, 26, 2, warn: d);
                     } else {
                         float y = TextC(g, cx, 630, d.Get("outro", "ধন্যবাদ"), "serifblack", 72,
@@ -2350,7 +2413,9 @@ namespace BanshkhaliJamaatStudio
                     ep.Param[0] = new EncoderParameter(Encoder.Quality, 92L);
                     bmp.Save(path, codec, ep);
                 }
-            } else bmp.Save(path, ImageFormat.Png);
+            } else if (ext == ".png") bmp.Save(path, ImageFormat.Png);
+            else throw new InvalidOperationException(
+                "ছবি শুধু PNG বা JPG হিসেবে সেভ করা যাবে — ফাইলের নামের শেষে .png বা .jpg দিন।");
         }
         static ImageCodecInfo GetEncoder(ImageFormat format)
         {
