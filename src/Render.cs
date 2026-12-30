@@ -33,12 +33,15 @@ namespace BanshkhaliJamaatStudio
 
     public static class Fonts
     {
+        /* Thread-safe (v0.6.0 C-02): export renders layers on a
+           background thread while the UI thread previews. */
+        static readonly object Sync = new object();
         static PrivateFontCollection _pfc;
         static readonly List<byte[]> _keep = new List<byte[]>();
         static readonly Dictionary<string, FontFamily> _fam = new Dictionary<string, FontFamily>();
         static readonly Dictionary<string, Font> _cache = new Dictionary<string, Font>();
 
-        static void Ensure()
+        static void Ensure() // caller holds Sync
         {
             if (_pfc != null) return;
             _pfc = new PrivateFontCollection();
@@ -48,7 +51,13 @@ namespace BanshkhaliJamaatStudio
                 using (var s = asm.GetManifestResourceStream(name)) {
                     if (s == null) continue;
                     var bytes = new byte[s.Length];
-                    s.Read(bytes, 0, bytes.Length);
+                    int read = 0;
+                    while (read < bytes.Length) {
+                        int n = s.Read(bytes, read, bytes.Length - read);
+                        if (n <= 0) break;
+                        read += n;
+                    }
+                    if (read < bytes.Length) continue;
                     _keep.Add(bytes);
                     var ptr = System.Runtime.InteropServices.Marshal.AllocCoTaskMem(bytes.Length);
                     System.Runtime.InteropServices.Marshal.Copy(bytes, 0, ptr, bytes.Length);
@@ -60,6 +69,10 @@ namespace BanshkhaliJamaatStudio
         /* weight: black|xbold|bold|semi|med|reg|serifblack — each embedded
            file is its own family name in GDI+ ("Noto Sans Bengali Black"…) */
         public static Font Get(string weight, float size)
+        {
+            lock (Sync) return GetLocked(weight, size);
+        }
+        static Font GetLocked(string weight, float size)
         {
             Ensure();
             string key = weight + "@" + size;
@@ -80,7 +93,10 @@ namespace BanshkhaliJamaatStudio
             var style = (weight == "bold" || weight == "xbold" || weight == "black" || weight == "serifblack")
                 ? FontStyle.Bold : FontStyle.Regular;
             Font font;
-            try { font = new Font(fam, size, style, GraphicsUnit.Pixel); }
+            if (fam == null) // no embedded font loaded: system fallback
+                font = new Font(FontFamily.GenericSansSerif, size, style,
+                    GraphicsUnit.Pixel);
+            else try { font = new Font(fam, size, style, GraphicsUnit.Pixel); }
             catch { font = new Font(fam, size, FontStyle.Regular, GraphicsUnit.Pixel); }
             _cache[key] = font;
             return font;
@@ -95,7 +111,6 @@ namespace BanshkhaliJamaatStudio
         public static readonly Color Red = Color.FromArgb(178, 34, 34);       // live/urgent only
         public static readonly Color Gold = Color.FromArgb(198, 161, 91);     // #C6A15B muted
         public static readonly Color GoldDark = Color.FromArgb(160, 124, 62);
-        public static readonly Color Yellow = Color.FromArgb(198, 161, 91);   // legacy alias -> muted gold
         public static readonly Color Ink = Color.FromArgb(18, 32, 26);
         public static readonly Color Grey = Color.FromArgb(96, 108, 100);
         public static readonly Color Paper = Color.FromArgb(247, 244, 236);   // #F7F4EC
@@ -416,9 +431,6 @@ namespace BanshkhaliJamaatStudio
             g.Restore(state);
         }
 
-        static void FooterStrip(Graphics g, DesignInput d, int w, int h, float height = 56)
-        { FooterHair(g, d, w, h, false); }
-
         public static readonly Color MW = Color.FromArgb(7, 44, 30);
         public static readonly Color MW2 = Color.FromArgb(10, 61, 42);
         const int S = 1080;
@@ -465,8 +477,6 @@ namespace BanshkhaliJamaatStudio
         }
         static void Bug(Graphics g, DesignInput d, float cx = 110, float cy = 82, float dia = 92)
         { DrawLogo(g, d.Logo, cx, cy, dia, ring: Gold); }
-        static void PanelFooter(Graphics g, DesignInput d, int w, int h, bool dark = true)
-        { FooterHair(g, d, w, h, dark); }
         static string TitleLine(DesignInput d)
         { return d.Get("title", "আমীর") + ", " + d.OrgName; }
         /* ---- v0.5.0 professional helpers ---- */
@@ -927,7 +937,7 @@ namespace BanshkhaliJamaatStudio
 
         /* ---- thumbnails square / portrait / reels: full-bleed photo,
            scrim, editorial left headline (v0.5.0) ---- */
-        public static Bitmap ThumbnailSized(DesignInput d, int w, int h, int photoH,
+        public static Bitmap ThumbnailSized(DesignInput d, int w, int h,
             float s1, float s2, float s3)
         {
             var bmp = Canvas(w, h, Green2);
@@ -957,14 +967,6 @@ namespace BanshkhaliJamaatStudio
         /* ---- Video design frames. Overlay versions have transparent
            footage area for FFmpeg compositing; preview versions show a
            placeholder / still photo in the footage area. ---- */
-        public static void FootageArea(string type, out int outW, out int outH,
-            out int fx, out int fy, out int fw, out int fh)
-        {
-            var spec = VideoDesigns.Spec(type);
-            outW = spec.W; outH = spec.H; fx = spec.FootX; fy = spec.FootY;
-            fw = spec.FootW; fh = spec.FootH;
-        }
-
         static void FootagePlaceholder(Graphics g, RectangleF box)
         {
             using (var grad = new LinearGradientBrush(
@@ -981,66 +983,6 @@ namespace BanshkhaliJamaatStudio
             TextC(g, cx, cy + r + 26, "ভিডিও ফুটেজ এখানে চলবে", "bold",
                 Math.Max(22, Math.Min(box.Width, box.Height) * 0.045f),
                 Color.FromArgb(235, 240, 238), box.Width - 40);
-        }
-
-        public static Bitmap VideoSquare(DesignInput d, bool overlayOnly)
-        {
-            const int S = 1080;
-            int footH = 640;
-            var bmp = overlayOnly ? Canvas(S, S, Color.Transparent) : Canvas(S, S, Green2);
-            using (var g = G(bmp)) {
-                if (!overlayOnly) {
-                    if (d.Photo != null) PhotoBox(g, d, new RectangleF(0, 0, S, footH), "",
-                        scrimH: 240, scrimColor: Green2, scrimAlpha: 255);
-                    else FootagePlaceholder(g, new RectangleF(0, 0, S, footH));
-                }
-                DrawLogo(g, d.Logo, S - Margin - 48, 88, 96, ring: Gold);
-                Rect(g, Green2, 0, footH, S, S - footH);
-                float y = Kicker(g, Margin, footH + 22, "বক্তব্য", Gold);
-                string q = (d.Get("quote1", "") + " " + d.Get("quote2", "")).Trim();
-                DrawBlockL(g, Margin, y + 2, S - 96, new List<Txt> {
-                    new Txt(q, "xbold", 52, Color.White, 952, maxLines: 3, min: 34),
-                    new Txt(d.Get("name", "নাম এখানে বসবে"), "bold", 34, Gold, 952,
-                        gap: 20, maxLines: 1, min: 25),
-                    new Txt(TitleLine(d), "reg", 28, SubLight, 952,
-                        gap: 6, maxLines: 2, min: 21),
-                });
-                FooterHair(g, d, S, S, true);
-            }
-            return bmp;
-        }
-
-        public static Bitmap VideoVertical(DesignInput d, bool overlayOnly)
-        {
-            const int VW = 1080, VH = 1920;
-            var bmp = overlayOnly ? Canvas(VW, VH, Color.Transparent) : Canvas(VW, VH, Green2);
-            using (var g = G(bmp)) {
-                Rect(g, Green2, 0, 0, VW, 430);
-                DrawLogo(g, d.Logo, Margin + 52, 104, 104, ring: Gold);
-                DrawBlockL(g, Margin, 190, 420, new List<Txt> {
-                    new Txt(d.Get("headline", "ভিডিওর শিরোনাম এখানে বসবে"), "xbold", 60,
-                        Color.White, 952, maxLines: 2, min: 38),
-                    new Txt(d.Get("headline2", ""), "xbold", 60, Gold, 952,
-                        gap: 2, maxLines: 2, min: 38),
-                });
-                if (!overlayOnly) {
-                    if (d.Photo != null) PhotoBox(g, d, new RectangleF(0, 430, VW, 1080), "",
-                        scrimH: 300, scrimColor: Green2, scrimAlpha: 255);
-                    else FootagePlaceholder(g, new RectangleF(0, 430, VW, 1080));
-                }
-                Rect(g, Green2, 0, 1510, VW, VH - 1510);
-                float y = Kicker(g, Margin, 1540, "বক্তব্য", Gold);
-                DrawBlockL(g, Margin, y + 2, VH - 96, new List<Txt> {
-                    new Txt(d.Get("quote1", "“বক্তব্যের মূল উক্তি এখানে বসবে”"), "xbold", 50,
-                        Color.White, 952, maxLines: 3, min: 33),
-                    new Txt(d.Get("name", "নাম এখানে বসবে"), "bold", 34, Gold, 952,
-                        gap: 18, maxLines: 1, min: 25),
-                    new Txt(TitleLine(d), "reg", 28, SubLight, 952,
-                        gap: 6, maxLines: 2, min: 21),
-                });
-                FooterHair(g, d, VW, VH, true);
-            }
-            return bmp;
         }
 
         public static Bitmap Thumbnail(DesignInput d)
@@ -1204,9 +1146,9 @@ namespace BanshkhaliJamaatStudio
                         return VideoFrame(Catalog.MapOldId(type), d, null);
                     return GenericSquare(Catalog.MapOldId(type), d);
                 case "thumbnail": return Thumbnail(d);
-                case "thumbnail-square": return ThumbnailSized(d, 1080, 1080, 600, 84, 76, 0);
-                case "thumbnail-portrait": return ThumbnailSized(d, 1080, 1350, 780, 88, 96, 88);
-                case "thumbnail-reels": return ThumbnailSized(d, 1080, 1920, 1150, 92, 104, 92);
+                case "thumbnail-square": return ThumbnailSized(d, 1080, 1080, 84, 76, 0);
+                case "thumbnail-portrait": return ThumbnailSized(d, 1080, 1350, 88, 96, 88);
+                case "thumbnail-reels": return ThumbnailSized(d, 1080, 1920, 92, 104, 92);
                 case "titlecard": return TitleCard(d);
                 case "notice-meeting": case "notice-urgent": case "notice-press":
                 case "notice-condolence": case "notice-programme": case "notice-janaza":
@@ -1238,7 +1180,7 @@ namespace BanshkhaliJamaatStudio
             if (d.Photo != null) PhotoBox(g, d, box, "");
             else FootagePlaceholder(g, box);
         }
-        static void NameTitleBlock(Graphics g, DesignInput d, float cx, float top,
+        static void NameTitleBlock(Graphics g, DesignInput d, float top,
             float bottom, float nameSize = 46)
         {
             string name = d.Get("name", "");
@@ -1410,7 +1352,7 @@ namespace BanshkhaliJamaatStudio
                         }
                         if (Want(kind, "footer")) {
                             Rect(g, Green2, 0, 1640, W, H - 1640);
-                            NameTitleBlock(g, d, W / 2f, 1680, H - 96);
+                            NameTitleBlock(g, d, 1680, H - 96);
                             FooterHair(g, d, W, H, true);
                         }
                         if (Want(kind, "chip")) DateChip(g, d, Red, 28, 500);

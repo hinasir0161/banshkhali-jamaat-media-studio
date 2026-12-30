@@ -135,24 +135,8 @@ class Harness
         Check("sha256 verify ok", UpdateCore.VerifySha256(f, sha));
         Check("sha256 verify reject", !UpdateCore.VerifySha256(f, "00" + sha.Substring(2)));
 
-        // ffmpeg args
-        string vargs = FfmpegArgs.BuildVideoExport("in.mp4", "ov.png", "out.mp4",
-            1080, 1080, 0, 0, 1080, 669, 2, 12, true, false);
-        Check("ffmpeg trim", vargs.Contains("-ss 2") && vargs.Contains("-t 10"));
-        Check("ffmpeg loudnorm", vargs.Contains("loudnorm=I=-14"));
-        Check("ffmpeg faststart", vargs.Contains("+faststart"));
-        Check("ffmpeg overlay", vargs.Contains("overlay=0:0"));
-        string vargs2 = FfmpegArgs.BuildVideoExport("in.mp4", "ov.png", "out.mp4",
-            1080, 1920, 0, 430, 1080, 1080, 0, 0, false, true);
-        Check("ffmpeg vertical no-audio small", vargs2.Contains("-an") && vargs2.Contains("-crf 26")
-            && vargs2.Contains("overlay=0:430"));
-        if (args.Length > 0 && args[0] == "--print-video-args")
-            Console.WriteLine("ARGS:" + FfmpegArgs.BuildVideoExport(
-                args[1], args[2], args[3], 1080, 1080, 0, 0, 1080, 669, 0, 0, true, false));
-
-
         // v0.2.0 catalog: 30 square designs + landscape thumb/title + video + notice
-        Check("version 0.5.1", AppInfo.Version == "0.5.1");
+        Check("version 0.6.0", AppInfo.Version == "0.6.0");
         Check("cache-bust url", UpdateCore.CacheBustUrl("https://x/update.json").StartsWith("https://x/update.json?t=") && UpdateCore.CacheBustUrl("https://x/u?a=1").Contains("&t="));
         Check("catalog total 52", Catalog.Types.Length == 52);
         int news=0, prog=0, card=0, thumb=0, video=0, notice=0;
@@ -370,6 +354,239 @@ class Harness
         var onLoaded = JsonStore.Load<ProjectData>(onPath);
         Check("old notice project loads + maps", onLoaded != null
             && Catalog.ById(onLoaded.Type).Module == "notice");
+
+
+        // ================= v0.6.0 safety fixes =================
+        string sdir = Path.Combine(dir, "v060");
+        Directory.CreateDirectory(sdir);
+
+        // C-04 atomic save + .bak + corrupt recovery (titles)
+        string tPath = Path.Combine(sdir, "titles.json");
+        var tStore = TitleStore.LoadOrSeed(tPath);
+        tStore.Org0[0].Name = "প্রথম নাম";
+        JsonStore.Save(tPath, tStore);          // .bak = seeded (blank)
+        tStore.Org0[0].Name = "দ্বিতীয় নাম";
+        JsonStore.Save(tPath, tStore);          // .bak = প্রথম নাম
+        Check("atomic save keeps .bak", File.Exists(tPath + ".bak"));
+        Check("atomic save no tmp leftovers",
+            Directory.GetFiles(sdir, "*.tmp-*").Length == 0);
+        File.WriteAllText(tPath, "{corrupt json!!!");
+        var recovered = TitleStore.LoadOrSeed(tPath);
+        Check("corrupt titles restored from .bak (name kept)",
+            recovered.Org0[0].Name == "প্রথম নাম");
+        Check("recovery notice Bengali",
+            (JsonStore.TakeRecoveryMessage() ?? "").Contains("backup"));
+        Check("main file restored valid",
+            JsonStore.Load<TitleStoreData>(tPath) != null);
+        // corrupt with no backup: preserved as .corrupt, seeded, no crash
+        string t2Path = Path.Combine(sdir, "titles2.json");
+        File.WriteAllText(t2Path, "not json at all");
+        var seeded2 = TitleStore.LoadOrSeed(t2Path);
+        Check("corrupt no-backup seeds without crash", seeded2.Org0.Count == 24);
+        Check("corrupt file preserved",
+            Directory.GetFiles(sdir, "titles2.json.corrupt-*").Length == 1);
+        JsonStore.TakeRecoveryMessage();
+        // missing members (null lists/fields) never crash
+        string t3Path = Path.Combine(sdir, "titles3.json");
+        File.WriteAllText(t3Path,
+            "{\"Org0\":[{\"Title\":\"আমীর\"}]}"); // Org1/Org2/Name/Photo missing
+        var partial = TitleStore.LoadOrSeed(t3Path);
+        Check("partial titles json null-coalesced",
+            partial.Org0.Count == 24 && partial.Org1.Count == 23
+            && partial.Org2.Count == 40 && partial.Org0[0].Name == "");
+        // settings.ini atomic + bak
+        string ini2 = Path.Combine(sdir, "settings.ini");
+        IniFile.Save(ini2, new Dictionary<string, string> { { "PageName0", "এক" } });
+        IniFile.Save(ini2, new Dictionary<string, string> { { "PageName0", "দুই" } });
+        Check("ini .bak kept", File.Exists(ini2 + ".bak")
+            && IniFile.Load(ini2)["PageName0"] == "দুই");
+        File.WriteAllText(ini2, "garbage without equals");
+        Check("ini corrupt restored from .bak",
+            IniFile.Load(ini2)["PageName0"] == "এক");
+        JsonStore.TakeRecoveryMessage();
+        // project with null members
+        string pPath = Path.Combine(sdir, "bad.bjstudio");
+        File.WriteAllText(pPath,
+            "{\"Type\":\"video-wide\",\"Org\":9,\"Fields\":null,"
+            + "\"PhotoPath\":null,\"Clips\":[null,{\"Path\":null}],"
+            + "\"VideoOptions\":{\"Quality\":99}}");
+        var badProj = JsonStore.Load<ProjectData>(pPath);
+        badProj.Normalize();
+        Check("project null members coalesced",
+            badProj.Fields != null && badProj.PhotoPath == ""
+            && badProj.Org == 0 && badProj.Clips.Count == 1
+            && badProj.Clips[0].Path == ""
+            && badProj.VideoOptions.Quality == 1);
+        // recent with null items/entries
+        string rPath = Path.Combine(sdir, "recent.json");
+        File.WriteAllText(rPath, "{\"Items\":[null,{\"Path\":\"x.bjstudio\"}]}");
+        var recents2 = RecentStore.List(rPath);
+        Check("recent null entries filtered",
+            recents2.Count == 1 && recents2[0].Label == "");
+        string r2Path = Path.Combine(sdir, "recent2.json");
+        File.WriteAllText(r2Path, "{\"Items\":null}");
+        Check("recent null items safe", RecentStore.List(r2Path).Count == 0);
+        RecentStore.Add(r2Path, "y.bjstudio", "লেবেল");
+        Check("recent add after null", RecentStore.List(r2Path).Count == 1);
+        // corrupt project recovers from .bak
+        string p2Path = Path.Combine(sdir, "proj.bjstudio");
+        JsonStore.Save(p2Path, new ProjectData { Type = "quote" });
+        JsonStore.Save(p2Path, new ProjectData { Type = "news" });
+        File.WriteAllText(p2Path, "###");
+        var p2 = JsonStore.Load<ProjectData>(p2Path);
+        Check("corrupt project restored from .bak",
+            p2 != null && p2.Type == "quote");
+        JsonStore.TakeRecoveryMessage();
+
+        // C-03 org-switch isolation: editor bound to its org
+        var isoStore = TitleStore.LoadOrSeed(Path.Combine(sdir, "iso.json"));
+        var editor0 = new TitleListEditor(isoStore, 0);
+        int org1CountBefore = isoStore.Org1.Count;
+        string org1FirstBefore = isoStore.Org1[0].Title;
+        editor0.Save(0, isoStore.Org0[0].Title, "পৌরসভার নাম", "photo.jpg");
+        editor0.Save(-1, "শুধু পৌরসভার পদবি", "নাম", "");
+        editor0.DeleteAt(1);
+        Check("settings editor writes only its org",
+            isoStore.Org1.Count == org1CountBefore
+            && isoStore.Org1[0].Title == org1FirstBefore
+            && isoStore.Org1[0].Name == ""
+            && isoStore.Org0[0].Name == "পৌরসভার নাম");
+        Check("settings editor delete only its org",
+            isoStore.Org2.Count == 40);
+
+        // C-08 empty পদবি clears; exact-text match
+        string nm, ph;
+        TitleApply.Resolve(new TitleEntry { Title = "সদস্য" }, out nm, out ph);
+        Check("blank title entry clears name/photo", nm == "" && ph == "");
+        TitleApply.Resolve(new TitleEntry { Title = "আমীর", Name = "নাম",
+            PhotoPath = "p.jpg" }, out nm, out ph);
+        Check("filled title entry sets name/photo", nm == "নাম" && ph == "p.jpg");
+        TitleApply.Resolve(null, out nm, out ph);
+        Check("null entry clears", nm == "" && ph == "");
+        var entries = new List<TitleEntry> {
+            new TitleEntry { Title = "সভাপতি", Name = "ক" },
+            new TitleEntry { Title = "সহ-সভাপতি" } };
+        Check("exact text match applies",
+            TitleApply.FindExact(entries, "সভাপতি").Name == "ক");
+        Check("exact match trims",
+            TitleApply.FindExact(entries, "  সহ-সভাপতি ") != null);
+        Check("partial text does not apply",
+            TitleApply.FindExact(entries, "সভা") == null
+            && TitleApply.FindExact(entries, "") == null);
+
+        // C-06 output=input block
+        string clipPath = Path.Combine(sdir, "clip.mp4");
+        Check("output=input same path blocked",
+            PathGuard.OutputConflict(clipPath,
+                new[] { clipPath }) == clipPath);
+        Check("output=input case-insensitive blocked",
+            PathGuard.SamePath(clipPath.ToUpperInvariant(), clipPath));
+        Check("output=input relative vs absolute blocked",
+            PathGuard.SamePath(clipPath,
+                Path.Combine(sdir, ".", "clip.mp4")));
+        Check("different output allowed",
+            PathGuard.OutputConflict(Path.Combine(sdir, "out.mp4"),
+                new[] { clipPath, "", null }) == null);
+
+        // C-02 export lock guard + cancel targeting
+        var sess1 = ExportGuard.TryBegin();
+        Check("export guard first begins", sess1 != null && ExportGuard.IsRunning);
+        Check("export guard second blocked", ExportGuard.TryBegin() == null);
+        bool killed = false;
+        sess1.AttachKill(() => killed = true);
+        sess1.RequestCancel();
+        Check("cancel kills attached ffmpeg", killed && sess1.Cancelled);
+        ExportGuard.End(sess1);
+        Check("export guard released", !ExportGuard.IsRunning);
+        var sess2 = ExportGuard.TryBegin();
+        sess2.RequestCancel(); // cancel before ffmpeg starts
+        bool killed2 = false;
+        sess2.AttachKill(() => killed2 = true);
+        Check("cancel before ffmpeg kills on attach", killed2);
+        ExportGuard.End(sess2);
+        var sess3 = ExportGuard.TryBegin();
+        Check("new export after end, not cancelled",
+            sess3 != null && !sess3.Cancelled);
+        ExportGuard.End(sess3);
+
+        // C-01 update swap + rollback simulation on temp dirs
+        string updSrc = Path.Combine(sdir, "upd-src");
+        string updBase = Path.Combine(sdir, "upd-base");
+        string updBackup = Path.Combine(updBase, "backup-v0.5.1");
+        Directory.CreateDirectory(updSrc);
+        Directory.CreateDirectory(updBase);
+        Directory.CreateDirectory(Path.Combine(updBase, "data"));
+        File.WriteAllText(Path.Combine(updBase, AppInfo.ExeName), "OLD-EXE");
+        File.WriteAllText(Path.Combine(updBase, "ffmpeg.exe"), "OLD-FF");
+        File.WriteAllText(Path.Combine(updBase, "settings.ini"), "PageName0=আমার");
+        File.WriteAllText(Path.Combine(updBase, "data", "titles.json"), "MY-TITLES");
+        File.WriteAllText(Path.Combine(updSrc, AppInfo.ExeName), "NEW-EXE");
+        File.WriteAllText(Path.Combine(updSrc, "ffmpeg.exe"), "NEW-FF");
+        File.WriteAllText(Path.Combine(updSrc, "newfile.txt"), "NEW-FILE");
+        File.WriteAllText(Path.Combine(updSrc, "settings.ini"), "SHOULD-NOT-COPY");
+        UpdateCore.ApplyUpdate(updSrc, updBase, updBackup, null);
+        Check("update swap installs new exe+ffmpeg",
+            File.ReadAllText(Path.Combine(updBase, AppInfo.ExeName)) == "NEW-EXE"
+            && File.ReadAllText(Path.Combine(updBase, "ffmpeg.exe")) == "NEW-FF"
+            && File.ReadAllText(Path.Combine(updBase, "newfile.txt")) == "NEW-FILE");
+        Check("update keeps settings+data",
+            File.ReadAllText(Path.Combine(updBase, "settings.ini")) == "PageName0=আমার"
+            && File.ReadAllText(Path.Combine(updBase, "data", "titles.json")) == "MY-TITLES");
+        Check("update backs up all replaced files",
+            File.ReadAllText(Path.Combine(updBackup, AppInfo.ExeName)) == "OLD-EXE"
+            && File.ReadAllText(Path.Combine(updBackup, "ffmpeg.exe")) == "OLD-FF");
+        // failure mid-swap (ffmpeg locked simulation) -> full rollback
+        string rbSrc = Path.Combine(sdir, "rb-src");
+        string rbBase = Path.Combine(sdir, "rb-base");
+        string rbBackup = Path.Combine(rbBase, "backup-v0.5.1");
+        Directory.CreateDirectory(rbSrc);
+        Directory.CreateDirectory(rbBase);
+        File.WriteAllText(Path.Combine(rbBase, AppInfo.ExeName), "OLD-EXE");
+        File.WriteAllText(Path.Combine(rbBase, "ffmpeg.exe"), "OLD-FF");
+        File.WriteAllText(Path.Combine(rbSrc, AppInfo.ExeName), "NEW-EXE");
+        File.WriteAllText(Path.Combine(rbSrc, "aaa.txt"), "AAA");
+        File.WriteAllText(Path.Combine(rbSrc, "ffmpeg.exe"), "NEW-FF");
+        bool threw = false;
+        try {
+            UpdateCore.ApplyUpdate(rbSrc, rbBase, rbBackup, rel => {
+                if (rel == "ffmpeg.exe")
+                    throw new IOException("file locked (simulated)");
+            });
+        } catch (InvalidDataException ex) {
+            threw = ex.Message.Contains("আগের সংস্করণই");
+        }
+        Check("failed update throws Bengali rollback message", threw);
+        Check("rollback restores exe (never bricked)",
+            File.Exists(Path.Combine(rbBase, AppInfo.ExeName))
+            && File.ReadAllText(Path.Combine(rbBase, AppInfo.ExeName)) == "OLD-EXE");
+        Check("rollback restores ffmpeg + removes added file",
+            File.ReadAllText(Path.Combine(rbBase, "ffmpeg.exe")) == "OLD-FF"
+            && !File.Exists(Path.Combine(rbBase, "aaa.txt")));
+        // failure at exe swap itself -> .old restored
+        bool threw2 = false;
+        try {
+            UpdateCore.ApplyUpdate(rbSrc, rbBase, rbBackup, rel => {
+                if (rel == AppInfo.ExeName)
+                    throw new IOException("exe locked (simulated)");
+            });
+        } catch (InvalidDataException) { threw2 = true; }
+        Check("exe-swap failure rolls back too", threw2
+            && File.ReadAllText(Path.Combine(rbBase, AppInfo.ExeName)) == "OLD-EXE"
+            && File.ReadAllText(Path.Combine(rbBase, "ffmpeg.exe")) == "OLD-FF");
+        // missing exe in update -> refused before touching anything
+        string badSrc = Path.Combine(sdir, "bad-src");
+        Directory.CreateDirectory(badSrc);
+        File.WriteAllText(Path.Combine(badSrc, "ffmpeg.exe"), "X");
+        bool threw3 = false;
+        try { UpdateCore.ApplyUpdate(badSrc, rbBase, rbBackup, null); }
+        catch (InvalidDataException) { threw3 = true; }
+        Check("update without exe refused, base untouched", threw3
+            && File.ReadAllText(Path.Combine(rbBase, "ffmpeg.exe")) == "OLD-FF");
+
+        // C-07 error log appends, never throws
+        ErrorLog.Append(sdir, "test", new Exception("পরীক্ষা ত্রুটি"));
+        Check("error log written",
+            File.ReadAllText(ErrorLog.LogPath(sdir)).Contains("পরীক্ষা ত্রুটি"));
 
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {

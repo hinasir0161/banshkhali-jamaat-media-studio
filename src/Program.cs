@@ -11,12 +11,41 @@ namespace BanshkhaliJamaatStudio
 {
     static class Program
     {
+        static string BaseDir
+        { get { return AppDomain.CurrentDomain.BaseDirectory; } }
+
+        /* Global safety net (v0.6.0 C-07): any unexpected error shows a
+           Bengali message and is written to error-log.txt instead of
+           crashing silently with unsaved work lost. */
+        static void ReportFatal(string context, Exception ex, bool exiting)
+        {
+            ErrorLog.Append(BaseDir, context, ex);
+            try {
+                MessageBox.Show(
+                    "একটি সমস্যা হয়েছে। সফটওয়্যারটি বন্ধ হয়ে যেতে পারে।\n"
+                    + "বিস্তারিত error-log.txt ফাইলে লেখা হয়েছে — "
+                    + "সমস্যা আবার হলে ওই ফাইলটি পাঠাবেন।\n\n"
+                    + (ex == null ? "" : ex.Message),
+                    "সমস্যা হয়েছে", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            } catch { }
+        }
+
         [STAThread]
         static void Main()
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new MainForm());
+            Application.SetUnhandledExceptionMode(
+                UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (sender, e) =>
+                ReportFatal("UI thread", e.Exception, false);
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+                ReportFatal("Unhandled", e.ExceptionObject as Exception, true);
+            try {
+                Application.Run(new MainForm());
+            } catch (Exception ex) {
+                ReportFatal("Main", ex, true);
+            }
         }
     }
 
@@ -49,7 +78,6 @@ namespace BanshkhaliJamaatStudio
         double _zoom = 1, _offX = 0, _offY = 0;
         bool _dragging; Point _dragStart; double _dragOffX, _dragOffY;
         string _videoPath = "";
-        double _videoDuration = 0; bool _videoHasAudio = false;
         // v0.4.0 video editor state
         readonly List<ClipItem> _clips = new List<ClipItem>();
         VideoOptionsData _videoOpt = new VideoOptionsData();
@@ -61,8 +89,13 @@ namespace BanshkhaliJamaatStudio
         TrackBar _volumeBar, _seekBar;
         ProgressBar _progress;
         Button _exportBtn, _cancelBtn, _playBtn, _openFolderBtn;
-        Process _ffmpegProc;
-        bool _exportCancelled;
+        ExportSession _exportSession;
+        bool _onSettings;
+        bool _updateBusy;
+        readonly System.Collections.Generic.List<Control> _exportLockedControls =
+            new System.Collections.Generic.List<Control>();
+        System.Collections.Generic.Dictionary<string, TextBox> _settingsBoxes;
+        ComboBox _settingsSizeCombo;
         string _lastExportPath = "";
         // preview player (WMP ActiveX with frame-preview fallback)
         Panel _previewPanel;
@@ -88,6 +121,60 @@ namespace BanshkhaliJamaatStudio
             _defaultLogo = LoadEmbeddedLogo();
             BuildShell();
             ShowHome();
+            FormClosing += (sender, e) => {
+                if (ExportGuard.IsRunning) {
+                    e.Cancel = true;
+                    MessageBox.Show("ভিডিও এক্সপোর্ট চলছে। আগে এক্সপোর্ট শেষ হতে দিন "
+                        + "অথবা \"বাতিল\" চাপুন, তারপর সফটওয়্যার বন্ধ করুন।");
+                }
+            };
+            string recovery = JsonStore.TakeRecoveryMessage();
+            if (!string.IsNullOrEmpty(recovery))
+                MessageBox.Show(recovery, "তথ্য ফিরিয়ে আনা হয়েছে");
+        }
+
+        /* Navigation/design/org switch is locked while an export runs
+           (v0.6.0 C-02) — shared state can never be corrupted. */
+        bool BlockedByExport()
+        {
+            if (!ExportGuard.IsRunning) return false;
+            MessageBox.Show("ভিডিও এক্সপোর্ট চলছে। এক্সপোর্ট শেষ হলে বা বাতিল করলে "
+                + "আবার অন্য কাজ করা যাবে।");
+            return true;
+        }
+        void SetExportLock(bool locked, Control keepEnabled)
+        {
+            if (_nav != null) _nav.Enabled = !locked;
+            if (locked) {
+                _exportLockedControls.Clear();
+                foreach (Control c in _content.Controls) {
+                    if (c == keepEnabled || !c.Enabled) continue;
+                    c.Enabled = false;
+                    _exportLockedControls.Add(c);
+                }
+                if (_previewTimer != null) _previewTimer.Stop();
+                if (_wmpOk && _wmpOcx != null) {
+                    try {
+                        CallMethod(GetProp(_wmpOcx, "controls"), "pause");
+                        _previewPlaying = false;
+                        if (_playBtn != null) _playBtn.Text = "▶ চালান";
+                    } catch { }
+                }
+            } else {
+                foreach (var c in _exportLockedControls)
+                    try { c.Enabled = true; } catch { }
+                _exportLockedControls.Clear();
+                if (_previewTimer != null && _previewPanel != null)
+                    _previewTimer.Start();
+            }
+        }
+        /* BeginInvoke that never throws if the form is closing. */
+        void UiInvoke(Action action)
+        {
+            try {
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke(action);
+            } catch { }
         }
 
         Image LoadEmbeddedLogo()
@@ -97,7 +184,8 @@ namespace BanshkhaliJamaatStudio
                 using (var s = asm.GetManifestResourceStream("logo.png"))
                 using (var ms = new MemoryStream()) {
                     s.CopyTo(ms); ms.Position = 0;
-                    return Image.FromStream(ms);
+                    using (var img = Image.FromStream(ms))
+                        return new Bitmap(img); // standalone, no stream lifetime
                 }
             } catch { return null; }
         }
@@ -109,15 +197,47 @@ namespace BanshkhaliJamaatStudio
             if (custom.Length > 0) {
                 string p = Path.IsPathRooted(custom) ? custom : Path.Combine(_baseDir, custom);
                 if (File.Exists(p)) {
-                    try { img = Image.FromFile(p); _orgLogos[org] = img; return img; } catch { }
+                    try {
+                        img = LoadImageUnlocked(p);
+                        _orgLogos[org] = img; return img;
+                    } catch { }
                 }
             }
             return _defaultLogo;
         }
+        /* Load an image without locking its file (stream copy), so it
+           can be replaced/deleted while shown (v0.6.0 C-05). */
+        internal static Image LoadImageUnlocked(string path)
+        {
+            using (var fs = File.OpenRead(path))
+            using (var ms = new MemoryStream()) {
+                fs.CopyTo(ms); ms.Position = 0;
+                using (var img = Image.FromStream(ms))
+                    return new Bitmap(img);
+            }
+        }
         string PageName(int org)
         { return IniFile.Get(_settings, "PageName" + org, ""); }
-        void SaveSettings() { IniFile.Save(SettingsPath, _settings); }
-        void SaveTitles() { JsonStore.Save(TitlesPath, _titles); }
+        bool SaveSettings()
+        {
+            try { IniFile.Save(SettingsPath, _settings); return true; }
+            catch (Exception ex) {
+                ErrorLog.Append(_baseDir, "SaveSettings", ex);
+                MessageBox.Show("Settings সেভ করা যায়নি: " + ex.Message
+                    + "\nফোল্ডারে লেখার অনুমতি আছে কিনা দেখুন।");
+                return false;
+            }
+        }
+        bool SaveTitles()
+        {
+            try { JsonStore.Save(TitlesPath, _titles); return true; }
+            catch (Exception ex) {
+                ErrorLog.Append(_baseDir, "SaveTitles", ex);
+                MessageBox.Show("পদবির তালিকা সেভ করা যায়নি: " + ex.Message
+                    + "\nফোল্ডারে লেখার অনুমতি আছে কিনা দেখুন।");
+                return false;
+            }
+        }
 
         Button NavButton(string text, EventHandler onClick)
         {
@@ -150,10 +270,21 @@ namespace BanshkhaliJamaatStudio
             _orgCombo.Items.AddRange(Orgs.Names);
             _orgCombo.SelectedIndex = _org;
             _orgCombo.SelectedIndexChanged += (s, e) => {
+                if (ExportGuard.IsRunning) {
+                    // nav is disabled during export; defence in depth
+                    _orgCombo.SelectedIndex = _org;
+                    return;
+                }
                 _org = _orgCombo.SelectedIndex;
                 _settings["DefaultOrg"] = _org.ToString(); SaveSettings();
                 _orgLabel.Text = Orgs.Names[_org];
                 if (_type != null) { BuildMaker(_type, keepFields: true); }
+                else if (_onSettings) {
+                    // rebuild so the title list always matches the org (C-03),
+                    // keeping unsaved settings edits
+                    HarvestSettingsBoxes();
+                    ShowSettings();
+                }
             };
             _orgLabel.Text = Orgs.Names[_org];
             var version = new Label {
@@ -177,6 +308,8 @@ namespace BanshkhaliJamaatStudio
         void ClearContent()
         {
             StopPreview();
+            _onSettings = false;
+            _settingsBoxes = null; _settingsSizeCombo = null;
             _type = null;
             _boxes.Clear(); _titleCombos.Clear(); _datePickers.Clear();
             _content.Controls.Clear();
@@ -207,6 +340,7 @@ namespace BanshkhaliJamaatStudio
 
         void ShowHome()
         {
+            if (BlockedByExport()) return;
             ClearContent();
             Heading("হোম — " + Orgs.Names[_org], 18);
             var info = new Label {
@@ -255,7 +389,7 @@ namespace BanshkhaliJamaatStudio
             foreach (var r in recents) {
                 var captured = r;
                 var b = new Button {
-                    Text = r.Label + "   (" + r.When + ")",
+                    Text = (r.Label ?? "") + "   (" + (r.When ?? "") + ")",
                     Location = new Point(24, y), Width = 640, Height = 34,
                     FlatStyle = FlatStyle.Flat, BackColor = Color.White,
                     TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand

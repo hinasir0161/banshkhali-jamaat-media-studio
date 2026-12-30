@@ -39,6 +39,7 @@ namespace BanshkhaliJamaatStudio
 
         void BuildMaker(TypeDef type, bool keepFields = false)
         {
+            if (ExportGuard.IsRunning) { BlockedByExport(); return; }
             if (keepFields && _type != null) {
                 _keptFields.Clear();
                 foreach (var kv in _boxes) _keptFields[kv.Key] = kv.Value.Text;
@@ -114,9 +115,29 @@ namespace BanshkhaliJamaatStudio
                     string kept;
                     combo.Text = _keptFields.TryGetValue(f.Key, out kept) ? kept
                         : (_titles.ForOrg(_org).Count > 0 ? _titles.ForOrg(_org)[0].Title : "");
-                    combo.TextChanged += (s2, e) => RefreshPreview();
+                    string lastAppliedTitle = null;
+                    combo.TextChanged += (s2, e) => {
+                        // typing a পদবি exactly applies it too (C-08)
+                        var exact = TitleApply.FindExact(
+                            _titles.ForOrg(_org), combo.Text);
+                        if (exact != null && exact.Title != lastAppliedTitle) {
+                            lastAppliedTitle = exact.Title;
+                            _titleTouched = true;
+                            ApplyTitleEntry(exact.Title);
+                        } else if (exact == null) lastAppliedTitle = null;
+                        RefreshPreview();
+                    };
                     combo.SelectedIndexChanged += (s2, e) => {
                         _titleTouched = true;
+                        lastAppliedTitle = combo.Text.Trim();
+                        ApplyTitleEntry(combo.Text);
+                        RefreshPreview();
+                    };
+                    // re-selecting the already-selected title fires no
+                    // SelectedIndexChanged — apply again explicitly
+                    combo.SelectionChangeCommitted += (s2, e) => {
+                        _titleTouched = true;
+                        lastAppliedTitle = combo.Text.Trim();
                         ApplyTitleEntry(combo.Text);
                         RefreshPreview();
                     };
@@ -174,7 +195,8 @@ namespace BanshkhaliJamaatStudio
             if (type.HasPhoto) {
                 ActionButton("ছবি বেছে নিন", 24, y, 146, (s, e) => PickPhoto());
                 ActionButton("ছবি সরান", 178, y, 146, (s, e) => {
-                    _photo = null; _photoPath = ""; _zoom = 1; _offX = _offY = 0; RefreshPreview();
+                    SetPhoto(null, "");
+                    _zoom = 1; _offX = _offY = 0; RefreshPreview();
                 });
                 y += 46;
                 var zl = new Label { Text = "Zoom:", Location = new Point(24, y + 4), AutoSize = true };
@@ -238,20 +260,42 @@ namespace BanshkhaliJamaatStudio
             RefreshPreview();
         }
 
+        void SetPhoto(Image img, string path)
+        {
+            var old = _photo;
+            _photo = img;
+            _photoPath = path ?? "";
+            if (old != null && old != img) old.Dispose();
+        }
+
+        /* Always set name/photo from the entry — blank clears at once,
+           so the previous person's name/photo never stays (C-08). */
         void ApplyTitleEntry(string title)
         {
-            foreach (var entry in _titles.ForOrg(_org)) {
-                if (entry.Title != title) continue;
-                TextBox nameBox;
-                if (entry.Name.Length > 0 && _boxes.TryGetValue("name", out nameBox))
-                    nameBox.Text = entry.Name;
-                if (entry.PhotoPath.Length > 0 && File.Exists(entry.PhotoPath)) {
-                    try {
-                        _photo = Image.FromFile(entry.PhotoPath);
-                        _photoPath = entry.PhotoPath;
-                    } catch { }
+            var entry = TitleApply.FindExact(_titles.ForOrg(_org), title);
+            if (entry == null) return;
+            string name, photoPath;
+            TitleApply.Resolve(entry, out name, out photoPath);
+            TextBox nameBox;
+            if (_boxes.TryGetValue("name", out nameBox)) nameBox.Text = name;
+            if (_boxes.TryGetValue("signname", out nameBox)) nameBox.Text = name;
+            if (photoPath.Length > 0 && File.Exists(photoPath)) {
+                try {
+                    SetPhoto(LoadImageUnlocked(photoPath), photoPath);
+                    _zoom = 1; _offX = _offY = 0;
+                } catch (Exception ex) {
+                    ErrorLog.Append(_baseDir, "ApplyTitlePhoto", ex);
+                    SetPhoto(null, "");
+                    _zoom = 1; _offX = _offY = 0;
+                    MessageBox.Show("এই পদবির ছবি খোলা যায়নি, তাই আগের ছবি "
+                        + "সরিয়ে দেওয়া হয়েছে। Settings থেকে ছবি আবার বসান।");
                 }
-                break;
+            } else {
+                if (photoPath.Length > 0)
+                    MessageBox.Show("এই পদবির ছবির ফাইল পাওয়া যায়নি, তাই আগের "
+                        + "ছবি সরিয়ে দেওয়া হয়েছে। Settings থেকে ছবি আবার বসান।");
+                SetPhoto(null, "");
+                _zoom = 1; _offX = _offY = 0;
             }
         }
 
@@ -263,8 +307,7 @@ namespace BanshkhaliJamaatStudio
             }) {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
                 try {
-                    _photo = Image.FromFile(dlg.FileName);
-                    _photoPath = dlg.FileName;
+                    SetPhoto(LoadImageUnlocked(dlg.FileName), dlg.FileName);
                     _zoom = 1; _offX = _offY = 0;
                     RefreshPreview();
                 } catch (Exception ex) {
@@ -288,6 +331,18 @@ namespace BanshkhaliJamaatStudio
                 "এই ডিজাইনে এখনো ছবি বসানো হয়নি, placeholder দেখাবে। তবুও সেভ করবেন?",
                 "ছবি নেই", MessageBoxButtons.YesNo) == DialogResult.Yes;
         }
+        /* Reject an output that would overwrite a source file (C-06). */
+        bool OutputOverwritesInput(string output)
+        {
+            var inputs = new List<string> { _photoPath, _projectPath, _videoPath };
+            foreach (var c in _clips) inputs.Add(c.Path);
+            string conflict = PathGuard.OutputConflict(output, inputs);
+            if (conflict == null) return false;
+            MessageBox.Show("এই ফাইলের উপরেই সেভ করা যাবে না — এটি মূল ছবি/ভিডিও/"
+                + "প্রজেক্ট ফাইল, সেভ করলে সেটি নষ্ট হয়ে যাবে:\n" + conflict
+                + "\nঅন্য নাম বা অন্য ফোল্ডার বেছে নিন।");
+            return true;
+        }
         void ExportImage(string ext)
         {
             if (!ConfirmNoPhoto()) return;
@@ -297,9 +352,15 @@ namespace BanshkhaliJamaatStudio
                 FileName = _type.Id + "-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ext
             }) {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
-                using (var bmp = Renderer.Render(_type.Id, CurrentInput()))
-                    Renderer.SaveImage(bmp, dlg.FileName);
-                MessageBox.Show("সেভ হয়েছে:\n" + dlg.FileName);
+                if (OutputOverwritesInput(dlg.FileName)) return;
+                try {
+                    using (var bmp = Renderer.Render(_type.Id, CurrentInput()))
+                        Renderer.SaveImage(bmp, dlg.FileName);
+                    MessageBox.Show("সেভ হয়েছে:\n" + dlg.FileName);
+                } catch (Exception ex) {
+                    ErrorLog.Append(_baseDir, "ExportImage", ex);
+                    MessageBox.Show("ছবি সেভ করা যায়নি: " + ex.Message);
+                }
             }
         }
         void ExportNoticePdf()
@@ -309,9 +370,15 @@ namespace BanshkhaliJamaatStudio
                 FileName = "notice-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".pdf"
             }) {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
-                using (var bmp = Renderer.Render(_type.Id, CurrentInput()))
-                    Renderer.SavePdfA4(bmp, dlg.FileName);
-                MessageBox.Show("সেভ হয়েছে:\n" + dlg.FileName);
+                if (OutputOverwritesInput(dlg.FileName)) return;
+                try {
+                    using (var bmp = Renderer.Render(_type.Id, CurrentInput()))
+                        Renderer.SavePdfA4(bmp, dlg.FileName);
+                    MessageBox.Show("সেভ হয়েছে:\n" + dlg.FileName);
+                } catch (Exception ex) {
+                    ErrorLog.Append(_baseDir, "ExportNoticePdf", ex);
+                    MessageBox.Show("PDF সেভ করা যায়নি: " + ex.Message);
+                }
             }
         }
 
@@ -323,6 +390,16 @@ namespace BanshkhaliJamaatStudio
                 FileName = _type.Id + "-project.bjstudio"
             }) {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
+                var inputs = new List<string> { _photoPath, _videoPath };
+                foreach (var c in _clips) inputs.Add(c.Path);
+                string conflict = PathGuard.OutputConflict(dlg.FileName, inputs);
+                if (conflict != null) {
+                    MessageBox.Show("এই ফাইলের উপরেই প্রজেক্ট সেভ করা যাবে না — "
+                        + "এটি মূল ছবি/ভিডিও ফাইল, সেভ করলে সেটি নষ্ট হয়ে যাবে:\n"
+                        + conflict + "\nঅন্য নাম বেছে নিন।");
+                    return;
+                }
+                try {
                 var p = new ProjectData {
                     Module = _type.Module, Type = _type.Id, Org = _org,
                     PhotoPath = _photoPath, PhotoZoom = _zoom, PhotoOffX = _offX, PhotoOffY = _offY,
@@ -343,23 +420,42 @@ namespace BanshkhaliJamaatStudio
                 if (_clips.Count > 0) p.VideoPath = _clips[0].Path;
                 JsonStore.Save(dlg.FileName, p);
                 _projectPath = dlg.FileName;
-                RecentStore.Add(RecentPath, dlg.FileName, _type.Name + " — " + Orgs.Branch[_org]);
+                try {
+                    RecentStore.Add(RecentPath, dlg.FileName,
+                        _type.Name + " — " + Orgs.Branch[_org]);
+                } catch { }
                 MessageBox.Show("প্রজেক্ট সেভ হয়েছে।");
+                } catch (Exception ex) {
+                    ErrorLog.Append(_baseDir, "SaveProject", ex);
+                    MessageBox.Show("প্রজেক্ট সেভ করা যায়নি: " + ex.Message);
+                }
             }
         }
 
         void OpenProject(string path)
         {
-            var p = JsonStore.Load<ProjectData>(path);
-            if (p == null) { MessageBox.Show("প্রজেক্ট ফাইল খোলা যায়নি।"); return; }
-            _org = Math.Max(0, Math.Min(2, p.Org));
+            if (BlockedByExport()) return;
+            ProjectData p;
+            try {
+                p = JsonStore.Load<ProjectData>(path);
+            } catch (Exception ex) {
+                ErrorLog.Append(_baseDir, "OpenProject", ex);
+                p = null;
+            }
+            if (p == null) {
+                string recovery = JsonStore.TakeRecoveryMessage();
+                MessageBox.Show(recovery ?? "প্রজেক্ট ফাইল খোলা যায়নি।");
+                return;
+            }
+            p.Normalize(); // corrupt/old members never crash (C-04)
+            _org = p.Org;
             _orgCombo.SelectedIndex = _org;
             _keptFields = new Dictionary<string, string>(p.Fields);
-            _photoPath = p.PhotoPath;
-            _photo = null;
+            SetPhoto(null, p.PhotoPath);
             if (_photoPath.Length > 0 && File.Exists(_photoPath)) {
-                try { _photo = Image.FromFile(_photoPath); } catch { }
-            }
+                try { SetPhoto(LoadImageUnlocked(_photoPath), _photoPath); }
+                catch { SetPhoto(null, ""); }
+            } else if (_photoPath.Length > 0) _photoPath = "";
             _zoom = p.PhotoZoom; _offX = p.PhotoOffX; _offY = p.PhotoOffY;
             _videoPath = p.VideoPath;
             _clips.Clear();
@@ -378,7 +474,12 @@ namespace BanshkhaliJamaatStudio
             foreach (var c in _clips) if (c.Duration <= 0) ProbeClipAsync(c);
             RefreshClipList(); SyncClipEditor();
             _projectPath = path;
-            RecentStore.Add(RecentPath, path, Catalog.ById(p.Type).Name + " — " + Orgs.Branch[_org]);
+            try {
+                RecentStore.Add(RecentPath, path,
+                    Catalog.ById(p.Type).Name + " — " + Orgs.Branch[_org]);
+            } catch { }
+            string recovery2 = JsonStore.TakeRecoveryMessage();
+            if (!string.IsNullOrEmpty(recovery2)) MessageBox.Show(recovery2);
         }
 
         // ---------- v0.4.0 video editor ----------
@@ -697,13 +798,6 @@ namespace BanshkhaliJamaatStudio
                 }
             } catch { return new FfmpegVideo.ProbeResult(); }
         }
-        void ProbeVideo(string path) // legacy single-video project path
-        {
-            var probe = ProbeFile(path);
-            _videoDuration = probe.Duration;
-            _videoHasAudio = probe.HasAudio;
-        }
-
         // ---------- preview player ----------
         void BuildPreviewPanel()
         {
@@ -921,8 +1015,16 @@ namespace BanshkhaliJamaatStudio
         }
 
         // ---------- export ----------
+        /* Export runs with: UI navigation/design/org locked, no second
+           export, cloned images (never the UI thread's), per-export
+           session for cancel/progress (v0.6.0 C-02). */
         void ExportVideo()
         {
+            if (ExportGuard.IsRunning) {
+                MessageBox.Show("একটি ভিডিও এক্সপোর্ট ইতিমধ্যে চলছে। "
+                    + "শেষ হলে বা বাতিল করলে আবার এক্সপোর্ট করা যাবে।");
+                return;
+            }
             if (_clips.Count == 0) {
                 MessageBox.Show("আগে অন্তত একটি ভিডিও ক্লিপ যোগ করুন।"); return;
             }
@@ -940,6 +1042,7 @@ namespace BanshkhaliJamaatStudio
             }) {
                 if (dlg.ShowDialog() != DialogResult.OK) return;
                 string output = dlg.FileName;
+                if (OutputOverwritesInput(output)) return; // C-06
                 // disk-space warning (rough estimate)
                 try {
                     var drive = new DriveInfo(Path.GetPathRoot(output));
@@ -953,9 +1056,23 @@ namespace BanshkhaliJamaatStudio
                             "ডিস্কে জায়গা কম", MessageBoxButtons.YesNo) != DialogResult.Yes)
                         return;
                 } catch { }
+                var session = ExportGuard.TryBegin();
+                if (session == null) {
+                    MessageBox.Show("একটি ভিডিও এক্সপোর্ট ইতিমধ্যে চলছে।");
+                    return;
+                }
+                _exportSession = session;
+                // snapshot input with cloned images: the background
+                // thread never touches the UI thread's Image objects
                 var input = CurrentInput();
                 input.LogoPos = _videoOpt.LogoPos;
                 input.LogoSize = _videoOpt.LogoSize;
+                Image photoClone = input.Photo != null
+                    ? new Bitmap(input.Photo) : null;
+                Image logoClone = input.Logo != null
+                    ? new Bitmap(input.Logo) : null;
+                input.Photo = photoClone;
+                input.Logo = logoClone;
                 string typeId = _type.Id;
                 var plan = new VideoExportPlan {
                     DesignId = typeId, OutputPath = output,
@@ -963,10 +1080,17 @@ namespace BanshkhaliJamaatStudio
                 };
                 foreach (var c in _clips) plan.Clips.Add(c.Clone());
                 double total = Math.Max(0.1, plan.TotalDuration);
-                _exportBtn.Enabled = false; _cancelBtn.Enabled = true;
-                _exportCancelled = false;
-                _progress.Value = 0;
-                _etaLabel.Text = "এক্সপোর্ট শুরু হচ্ছে…";
+                // capture this screen's controls for this export only
+                var exportBtn = _exportBtn;
+                var cancelBtn = _cancelBtn;
+                var progress = _progress;
+                var etaLabel = _etaLabel;
+                var openFolderBtn = _openFolderBtn;
+                exportBtn.Enabled = false; cancelBtn.Enabled = true;
+                progress.Value = 0;
+                etaLabel.Text = "এক্সপোর্ট শুরু হচ্ছে… (এক্সপোর্ট চলাকালে অন্য "
+                    + "ডিজাইন/সংগঠনে যাওয়া যাবে না)";
+                SetExportLock(true, cancelBtn);
                 var thread = new Thread(() => {
                     string layerDir = Path.Combine(Path.GetTempPath(),
                         "bj-layers-" + Guid.NewGuid().ToString("N"));
@@ -980,15 +1104,20 @@ namespace BanshkhaliJamaatStudio
                                 layer.Y, layer.Image.Width, layer.Image.Height));
                             layer.Image.Dispose();
                         }
+                        if (session.Cancelled)
+                            throw new OperationCanceledException();
                         string args = FfmpegVideo.BuildExport(plan);
                         var psi = new ProcessStartInfo(FfmpegPath, args) {
                             UseShellExecute = false, RedirectStandardOutput = true,
                             RedirectStandardError = true, CreateNoWindow = true };
-                        _ffmpegProc = Process.Start(psi);
+                        var proc = Process.Start(psi);
+                        session.AttachKill(() => {
+                            try { if (!proc.HasExited) proc.Kill(); } catch { }
+                        });
                         var errThread = new Thread(() => {
                             try {
                                 string line;
-                                while ((line = _ffmpegProc.StandardError.ReadLine()) != null) {
+                                while ((line = proc.StandardError.ReadLine()) != null) {
                                     lock (errTail) {
                                         errTail.Add(line);
                                         if (errTail.Count > 30) errTail.RemoveAt(0);
@@ -999,9 +1128,8 @@ namespace BanshkhaliJamaatStudio
                         errThread.IsBackground = true;
                         errThread.Start();
                         var state = new FfmpegVideo.ProgressState();
-                        var started = DateTime.Now;
                         string pline;
-                        while ((pline = _ffmpegProc.StandardOutput.ReadLine()) != null) {
+                        while ((pline = proc.StandardOutput.ReadLine()) != null) {
                             if (!FfmpegVideo.ParseProgressLine(pline, state)) continue;
                             int pct = (int)state.Percent(total);
                             double eta = state.EtaSec(total);
@@ -1009,25 +1137,27 @@ namespace BanshkhaliJamaatStudio
                                 + "\nঅগ্রগতি: " + BengaliDate.Digits(pct.ToString()) + "% ("
                                 + FfmpegVideo.FormatClock(state.OutTimeSec) + " / "
                                 + FfmpegVideo.FormatClock(total) + ")";
-                            BeginInvoke((Action)(() => {
-                                _progress.Value = Math.Max(0, Math.Min(100, pct));
-                                _etaLabel.Text = etaText;
-                            }));
+                            UiInvoke(() => {
+                                progress.Value = Math.Max(0, Math.Min(100, pct));
+                                etaLabel.Text = etaText;
+                            });
                         }
-                        _ffmpegProc.WaitForExit();
-                        int code = _ffmpegProc.ExitCode;
-                        bool cancelled = _exportCancelled;
-                        BeginInvoke((Action)(() => {
-                            _exportBtn.Enabled = true; _cancelBtn.Enabled = false;
+                        proc.WaitForExit();
+                        int code = proc.ExitCode;
+                        proc.Dispose();
+                        bool cancelled = session.Cancelled;
+                        UiInvoke(() => {
+                            FinishExportUi(session, exportBtn, cancelBtn);
                             if (code == 0 && !cancelled) {
-                                _progress.Value = 100;
-                                _etaLabel.Text = "সম্পন্ন হয়েছে।";
+                                progress.Value = 100;
+                                etaLabel.Text = "সম্পন্ন হয়েছে।";
                                 _lastExportPath = output;
-                                _openFolderBtn.Enabled = true;
+                                if (openFolderBtn != null)
+                                    openFolderBtn.Enabled = true;
                                 MessageBox.Show("ভিডিও তৈরি হয়েছে:\n" + output);
                             } else {
-                                _progress.Value = 0;
-                                _etaLabel.Text = cancelled ? "বাতিল করা হয়েছে।"
+                                progress.Value = 0;
+                                etaLabel.Text = cancelled ? "বাতিল করা হয়েছে।"
                                     : "এক্সপোর্ট হয়নি, আবার চেষ্টা করুন।";
                                 try { if (File.Exists(output)) File.Delete(output); }
                                 catch { }
@@ -1038,23 +1168,42 @@ namespace BanshkhaliJamaatStudio
                                     MessageBox.Show("ভিডিও তৈরি হয়নি।\n" + tail);
                                 }
                             }
-                        }));
+                        });
+                    } catch (OperationCanceledException) {
+                        UiInvoke(() => {
+                            FinishExportUi(session, exportBtn, cancelBtn);
+                            progress.Value = 0;
+                            etaLabel.Text = "বাতিল করা হয়েছে।";
+                        });
                     } catch (Exception ex) {
-                        BeginInvoke((Action)(() => {
-                            _exportBtn.Enabled = true; _cancelBtn.Enabled = false;
-                            _etaLabel.Text = "ত্রুটি হয়েছে।";
-                            MessageBox.Show("ত্রুটি: " + ex.Message);
-                        }));
+                        ErrorLog.Append(_baseDir, "ExportVideo", ex);
+                        UiInvoke(() => {
+                            FinishExportUi(session, exportBtn, cancelBtn);
+                            etaLabel.Text = "ত্রুটি হয়েছে।";
+                            MessageBox.Show("ভিডিও এক্সপোর্টে ত্রুটি: " + ex.Message);
+                        });
                     } finally {
+                        ExportGuard.End(session);
                         try { Directory.Delete(layerDir, true); } catch { }
+                        if (photoClone != null) photoClone.Dispose();
+                        if (logoClone != null) logoClone.Dispose();
                     }
                 });
                 thread.IsBackground = true;
                 thread.Start();
             }
         }
+        void FinishExportUi(ExportSession session, Button exportBtn,
+            Button cancelBtn)
+        {
+            if (_exportSession == session) _exportSession = null;
+            SetExportLock(false, null);
+            if (exportBtn != null) exportBtn.Enabled = true;
+            if (cancelBtn != null) cancelBtn.Enabled = false;
+        }
         static VideoOptionsData CloneOptions(VideoOptionsData o)
         {
+            o.Normalize();
             return new VideoOptionsData {
                 Fill = o.Fill, Volume = o.Volume, Loudnorm = o.Loudnorm,
                 Fade = o.Fade, Animation = o.Animation, LogoOn = o.LogoOn,
@@ -1064,10 +1213,8 @@ namespace BanshkhaliJamaatStudio
         }
         void CancelExport()
         {
-            _exportCancelled = true;
-            try {
-                if (_ffmpegProc != null && !_ffmpegProc.HasExited) _ffmpegProc.Kill();
-            } catch { }
+            var session = _exportSession ?? ExportGuard.Current;
+            if (session != null) session.RequestCancel();
         }
     }
 

@@ -28,9 +28,17 @@ namespace BanshkhaliJamaatStudio
                 return Math.Max(0, end - TrimStart);
             }
         }
+        public void Normalize()
+        {
+            Path = Path ?? "";
+            if (double.IsNaN(Duration) || Duration < 0) Duration = 0;
+            if (double.IsNaN(TrimStart) || TrimStart < 0) TrimStart = 0;
+            if (double.IsNaN(TrimEnd) || TrimEnd < 0) TrimEnd = 0;
+            if (Rotate != 90 && Rotate != 180 && Rotate != 270) Rotate = 0;
+        }
         public ClipItem Clone()
         {
-            return new ClipItem { Path = Path, Duration = Duration, HasAudio = HasAudio,
+            return new ClipItem { Path = Path ?? "", Duration = Duration, HasAudio = HasAudio,
                 TrimStart = TrimStart, TrimEnd = TrimEnd, Mute = Mute, Rotate = Rotate };
         }
     }
@@ -51,6 +59,18 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public double OutroDur = 2;
         [DataMember] public double LowerStart = 1;
         [DataMember] public double LowerDur = 6;
+        public void Normalize()
+        {
+            if (double.IsNaN(Volume)) Volume = 1.0;
+            Volume = Math.Max(0, Math.Min(1.5, Volume));
+            if (LogoPos < 0 || LogoPos > 1) LogoPos = 0;
+            if (LogoSize < 0 || LogoSize > 2) LogoSize = 1;
+            if (Quality < 0 || Quality > 2) Quality = 1;
+            if (double.IsNaN(TitleDur) || TitleDur < 0) TitleDur = 3;
+            if (double.IsNaN(OutroDur) || OutroDur < 0) OutroDur = 2;
+            if (double.IsNaN(LowerStart) || LowerStart < 0) LowerStart = 1;
+            if (double.IsNaN(LowerDur) || LowerDur <= 0) LowerDur = 6;
+        }
     }
 
     public class VideoSpec

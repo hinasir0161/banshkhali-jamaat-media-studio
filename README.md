@@ -6,6 +6,17 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.6.0 (safety fixes, no design/timing change): update swap with
+staging+verify+full backup+rollback (failed update can never brick the
+app, refused during export); export locks navigation/design/org and
+blocks a second export, cloned images + thread-safe fonts, cancel
+targets the right ffmpeg; Settings title list bound to its organisation;
+atomic save + .bak backup + corrupt-file recovery with Bengali message
+for titles/settings/projects/recent; logo change no longer crashes;
+output=input overwrite blocked; global exception handler with Bengali
+message + error-log.txt; selecting a পদবি with blank name/photo clears
+the previous person immediately (exact-text typing applies too); dead
+code removed.
 Version 0.5.1 (professional design system): all 52 makers redesigned —
 full-bleed graded photo + gradient scrim, editorial left alignment on a
 64px grid (centre only ceremonial), kicker + gold rule, restrained

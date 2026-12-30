@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.5.1";
+        public const string Version = "0.6.0";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -88,10 +88,171 @@ namespace BanshkhaliJamaatStudio
         }
     }
 
+    // ---------- atomic file save (v0.6.0 safety) ----------
+    /* Write via a temp file in the same folder, keep the previous good
+       copy as <path>.bak, then replace. A power cut / crash mid-save can
+       never truncate the only copy. */
+    public static class AtomicFile
+    {
+        public static void WriteAllText(string path, string text)
+        { WriteAllBytes(path, Encoding.UTF8.GetBytes(text ?? "")); }
+        public static void WriteAllBytes(string path, byte[] bytes)
+        {
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            try {
+                using (var fs = new FileStream(tmp, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None)) {
+                    fs.Write(bytes, 0, bytes.Length);
+                    fs.Flush(true);
+                }
+                ReplaceWithBackup(tmp, path);
+            } finally {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+        /* Move tmp over path, first copying the current path to path.bak. */
+        public static void ReplaceWithBackup(string tmp, string path)
+        {
+            if (File.Exists(path)) {
+                string bakTmp = path + ".bak.tmp-" + Guid.NewGuid().ToString("N");
+                try {
+                    File.Copy(path, bakTmp, true);
+                    string bak = path + ".bak";
+                    if (File.Exists(bak)) File.Replace(bakTmp, bak, null);
+                    else File.Move(bakTmp, bak);
+                } finally {
+                    try { if (File.Exists(bakTmp)) File.Delete(bakTmp); } catch { }
+                }
+                File.Replace(tmp, path, null);
+            } else File.Move(tmp, path);
+        }
+        /* Copy src over dest atomically (no .bak of dest). */
+        public static void CopyOver(string src, string dest)
+        {
+            string dir = Path.GetDirectoryName(dest);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            string tmp = dest + ".tmp-" + Guid.NewGuid().ToString("N");
+            try {
+                File.Copy(src, tmp, true);
+                if (File.Exists(dest)) File.Replace(tmp, dest, null);
+                else File.Move(tmp, dest);
+            } finally {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+    }
+
+    /* Append-only error log next to the exe (v0.6.0). Never throws. */
+    public static class ErrorLog
+    {
+        public static string LogPath(string baseDir)
+        { return Path.Combine(baseDir ?? "", "error-log.txt"); }
+        public static void Append(string baseDir, string context, Exception ex)
+        {
+            try {
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")
+                    + " [" + (context ?? "") + "] "
+                    + (ex == null ? "" : ex.ToString()) + "\r\n";
+                File.AppendAllText(LogPath(baseDir), line, Encoding.UTF8);
+            } catch { }
+        }
+    }
+
+    /* Output must never overwrite an input file (v0.6.0 C-06). */
+    public static class PathGuard
+    {
+        public static string Normalize(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.Trim().Length == 0) return "";
+            try {
+                string full = Path.GetFullPath(path.Trim());
+                return full.TrimEnd(Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar);
+            } catch { return path.Trim(); }
+        }
+        public static bool SamePath(string a, string b)
+        {
+            string na = Normalize(a), nb = Normalize(b);
+            return na.Length > 0 && nb.Length > 0
+                && string.Equals(na, nb, StringComparison.OrdinalIgnoreCase);
+        }
+        /* Returns the input path the output would overwrite, or null. */
+        public static string OutputConflict(string output,
+            IEnumerable<string> inputs)
+        {
+            if (inputs == null) return null;
+            foreach (string input in inputs)
+                if (SamePath(output, input)) return input;
+            return null;
+        }
+    }
+
+    /* One running export at a time; cancel targets that export only
+       (v0.6.0 C-02). Pure state — UI locks navigation while running. */
+    public class ExportSession
+    {
+        readonly object _sync = new object();
+        bool _cancelled;
+        Action _kill;
+        public bool Cancelled { get { lock (_sync) return _cancelled; } }
+        /* Register the ffmpeg kill action. If cancel was already
+           requested (during layer rendering), kill immediately. */
+        public void AttachKill(Action kill)
+        {
+            bool killNow;
+            lock (_sync) { _kill = kill; killNow = _cancelled; }
+            if (killNow && kill != null) try { kill(); } catch { }
+        }
+        public void RequestCancel()
+        {
+            Action kill;
+            lock (_sync) { _cancelled = true; kill = _kill; }
+            if (kill != null) try { kill(); } catch { }
+        }
+    }
+    public static class ExportGuard
+    {
+        static readonly object Sync = new object();
+        static ExportSession _current;
+        public static bool IsRunning
+        { get { lock (Sync) return _current != null; } }
+        public static ExportSession Current
+        { get { lock (Sync) return _current; } }
+        /* Null when another export is already running. */
+        public static ExportSession TryBegin()
+        {
+            lock (Sync) {
+                if (_current != null) return null;
+                _current = new ExportSession();
+                return _current;
+            }
+        }
+        public static void End(ExportSession session)
+        {
+            lock (Sync) { if (_current == session) _current = null; }
+        }
+    }
+
     // ---------- settings.ini ----------
     public static class IniFile
     {
         public static Dictionary<string, string> Load(string path)
+        {
+            var d = LoadOne(path);
+            if (d.Count == 0 && File.Exists(path + ".bak")) {
+                var bak = LoadOne(path + ".bak");
+                if (bak.Count > 0) {
+                    try { AtomicFile.CopyOver(path + ".bak", path); } catch { }
+                    JsonStore.NoteRecovery(
+                        "Settings ফাইলটি নষ্ট হয়ে গিয়েছিল — আগের ভালো কপি (backup) থেকে ফিরিয়ে আনা হয়েছে।");
+                    return bak;
+                }
+            }
+            return d;
+        }
+        static Dictionary<string, string> LoadOne(string path)
         {
             var d = new Dictionary<string, string>();
             try {
@@ -106,13 +267,12 @@ namespace BanshkhaliJamaatStudio
         public static void Save(string path, Dictionary<string, string> d)
         {
             var lines = new List<string>();
-            foreach (var kv in d) lines.Add(kv.Key + "=" + kv.Value);
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllLines(path, lines.ToArray(), Encoding.UTF8);
+            foreach (var kv in d) lines.Add(kv.Key + "=" + (kv.Value ?? ""));
+            AtomicFile.WriteAllText(path,
+                string.Join("\r\n", lines.ToArray()) + "\r\n");
         }
         public static string Get(Dictionary<string, string> d, string key, string fallback)
-        { string v; return d.TryGetValue(key, out v) && v.Length > 0 ? v : fallback; }
+        { string v; return d != null && d.TryGetValue(key, out v) && v != null && v.Length > 0 ? v : fallback; }
     }
 
     [DataContract]
@@ -130,25 +290,162 @@ namespace BanshkhaliJamaatStudio
         [DataMember] public List<TitleEntry> Org1 = new List<TitleEntry>();
         [DataMember] public List<TitleEntry> Org2 = new List<TitleEntry>();
         public List<TitleEntry> ForOrg(int org)
-        { return org == 0 ? Org0 : org == 1 ? Org1 : Org2; }
+        {
+            Normalize();
+            return org == 0 ? Org0 : org == 1 ? Org1 : Org2;
+        }
+        /* DataContract deserialization skips field initializers, so any
+           missing member arrives null — coalesce everything (C-04). */
+        public void Normalize()
+        {
+            if (Org0 == null) Org0 = new List<TitleEntry>();
+            if (Org1 == null) Org1 = new List<TitleEntry>();
+            if (Org2 == null) Org2 = new List<TitleEntry>();
+            foreach (var list in new[] { Org0, Org1, Org2 }) {
+                list.RemoveAll(e => e == null);
+                foreach (var e in list) {
+                    e.Title = e.Title ?? ""; e.Name = e.Name ?? "";
+                    e.PhotoPath = e.PhotoPath ?? "";
+                }
+            }
+        }
     }
 
     public static class JsonStore
     {
+        /* Bengali notice when a corrupt file was restored from .bak (or
+           preserved as .corrupt). UI shows and clears it. */
+        public static string LastRecoveryMessage;
+        public static void NoteRecovery(string message)
+        {
+            if (string.IsNullOrEmpty(LastRecoveryMessage))
+                LastRecoveryMessage = message;
+        }
+        public static string TakeRecoveryMessage()
+        {
+            string m = LastRecoveryMessage;
+            LastRecoveryMessage = null;
+            return m;
+        }
+
         public static void Save<T>(string path, T obj)
         {
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             var ser = new DataContractJsonSerializer(typeof(T));
-            using (var fs = File.Create(path)) ser.WriteObject(fs, obj);
+            byte[] bytes;
+            using (var ms = new MemoryStream()) {
+                ser.WriteObject(ms, obj);
+                bytes = ms.ToArray();
+            }
+            // verify the bytes parse before they replace the good copy
+            using (var ms = new MemoryStream(bytes))
+                if (ser.ReadObject(ms) == null)
+                    throw new InvalidDataException("সেভ করা তথ্য যাচাই হয়নি।");
+            AtomicFile.WriteAllBytes(path, bytes);
         }
+
+        static T TryLoad<T>(string path) where T : class
+        {
+            var ser = new DataContractJsonSerializer(typeof(T));
+            using (var fs = File.OpenRead(path)) return (T)ser.ReadObject(fs);
+        }
+
+        /* Tolerant load: corrupt main file -> restore last-good .bak and
+           note a Bengali message; no backup -> preserve the corrupt file
+           as .corrupt (never silently wipe names/photos) and return
+           null. Missing file -> null, no message. */
         public static T Load<T>(string path) where T : class, new()
         {
+            if (!File.Exists(path)) return null;
             try {
-                if (!File.Exists(path)) return null;
-                var ser = new DataContractJsonSerializer(typeof(T));
-                using (var fs = File.OpenRead(path)) return (T)ser.ReadObject(fs);
-            } catch { return null; }
+                var obj = TryLoad<T>(path);
+                if (obj != null) return obj;
+                throw new InvalidDataException("খালি ফাইল");
+            } catch {
+                string bak = path + ".bak";
+                if (File.Exists(bak)) {
+                    try {
+                        var obj = TryLoad<T>(bak);
+                        if (obj != null) {
+                            try { AtomicFile.CopyOver(bak, path); } catch { }
+                            NoteRecovery("একটি তথ্য ফাইল (" + Path.GetFileName(path)
+                                + ") নষ্ট হয়ে গিয়েছিল — আগের ভালো কপি (backup) থেকে"
+                                + " ফিরিয়ে আনা হয়েছে। আপনার নাম/ছবি ঠিক আছে।");
+                            return obj;
+                        }
+                    } catch { }
+                }
+                try {
+                    string keep = path + ".corrupt-"
+                        + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                    if (!File.Exists(keep)) File.Copy(path, keep);
+                } catch { }
+                NoteRecovery("একটি তথ্য ফাইল (" + Path.GetFileName(path)
+                    + ") পড়া যায়নি। ফাইলটি মুছে ফেলা হয়নি — সফটওয়্যারের"
+                    + " ফোল্ডারে .corrupt নামে রেখে দেওয়া হয়েছে।");
+                return null;
+            }
+        }
+    }
+
+    /* Settings title-list editing bound to the organisation the list
+       was built for — switching org in the nav can never write into
+       another org's list (v0.6.0 C-03). */
+    public class TitleListEditor
+    {
+        readonly TitleStoreData _store;
+        public readonly int Org;
+        public TitleListEditor(TitleStoreData store, int org)
+        { _store = store; Org = Math.Max(0, Math.Min(2, org)); }
+        public List<TitleEntry> Entries { get { return _store.ForOrg(Org); } }
+        /* Update the selected entry when its title matches the typed
+           title, otherwise append a new entry. Returns true if added. */
+        public bool Save(int selectedIndex, string title, string name,
+            string photoPath)
+        {
+            title = (title ?? "").Trim();
+            var list = Entries;
+            TitleEntry entry;
+            bool added;
+            if (selectedIndex >= 0 && selectedIndex < list.Count
+                && list[selectedIndex].Title == title) {
+                entry = list[selectedIndex]; added = false;
+            } else {
+                entry = new TitleEntry(); list.Add(entry); added = true;
+            }
+            entry.Title = title;
+            entry.Name = (name ?? "").Trim();
+            entry.PhotoPath = photoPath ?? "";
+            return added;
+        }
+        public bool DeleteAt(int index)
+        {
+            var list = Entries;
+            if (index < 0 || index >= list.Count) return false;
+            list.RemoveAt(index);
+            return true;
+        }
+    }
+
+    /* Selecting a পদবি always sets name/photo from the entry — blank
+       clears immediately, so the previous person's name/photo can
+       never stay under a new title (v0.6.0 C-08). */
+    public static class TitleApply
+    {
+        public static TitleEntry FindExact(List<TitleEntry> entries, string title)
+        {
+            if (entries == null || title == null) return null;
+            string t = title.Trim();
+            if (t.Length == 0) return null;
+            foreach (var e in entries)
+                if (e != null && e.Title == t) return e;
+            return null;
+        }
+        /* Name/photo to show for this entry ("" = clear). */
+        public static void Resolve(TitleEntry entry, out string name,
+            out string photoPath)
+        {
+            name = entry == null ? "" : (entry.Name ?? "");
+            photoPath = entry == null ? "" : (entry.PhotoPath ?? "");
         }
     }
 
@@ -164,6 +461,7 @@ namespace BanshkhaliJamaatStudio
         {
             var data = JsonStore.Load<TitleStoreData>(path);
             if (data == null) data = new TitleStoreData();
+            data.Normalize();
             bool changed = false;
             for (int org = 0; org < 3; org++) {
                 var merged = MergeOrg(data.ForOrg(org), Orgs.DefaultTitles(org));
@@ -180,7 +478,7 @@ namespace BanshkhaliJamaatStudio
         {
             var byTitle = new Dictionary<string, TitleEntry>();
             var extras = new List<TitleEntry>();
-            foreach (var e in existing) {
+            foreach (var e in existing ?? new List<TitleEntry>()) {
                 if (e == null || string.IsNullOrEmpty(e.Title)) continue;
                 TitleEntry kept;
                 if (byTitle.TryGetValue(e.Title, out kept)) {
@@ -208,6 +506,7 @@ namespace BanshkhaliJamaatStudio
 
         static bool SameList(List<TitleEntry> a, List<TitleEntry> b)
         {
+            if (a == null || b == null) return a == b;
             if (a.Count != b.Count) return false;
             for (int i = 0; i < a.Count; i++)
                 if (a[i].Title != b[i].Title || (a[i].Name ?? "") != (b[i].Name ?? "")
@@ -703,6 +1002,26 @@ namespace BanshkhaliJamaatStudio
         // v0.4.0 video editor (null in old projects — always null-check)
         [DataMember] public List<ClipItem> Clips;
         [DataMember] public VideoOptionsData VideoOptions;
+        /* Coalesce every member a corrupt/old file may leave null (C-04). */
+        public void Normalize()
+        {
+            Module = Module ?? "card";
+            Type = string.IsNullOrEmpty(Type) ? "programme" : Type;
+            if (Org < 0 || Org > 2) Org = 0;
+            if (Fields == null) Fields = new Dictionary<string, string>();
+            var keys = new List<string>(Fields.Keys);
+            foreach (string k in keys)
+                if (Fields[k] == null) Fields[k] = "";
+            PhotoPath = PhotoPath ?? "";
+            VideoPath = VideoPath ?? "";
+            SavedAt = SavedAt ?? "";
+            if (!(PhotoZoom > 0)) PhotoZoom = 1.0;
+            if (Clips != null) {
+                Clips.RemoveAll(c => c == null);
+                foreach (var c in Clips) c.Normalize();
+            }
+            if (VideoOptions != null) VideoOptions.Normalize();
+        }
     }
 
     [DataContract]
@@ -714,13 +1033,25 @@ namespace BanshkhaliJamaatStudio
     }
     [DataContract]
     public class RecentData
-    { [DataMember] public List<RecentEntry> Items = new List<RecentEntry>(); }
+    {
+        [DataMember] public List<RecentEntry> Items = new List<RecentEntry>();
+        public void Normalize()
+        {
+            if (Items == null) Items = new List<RecentEntry>();
+            Items.RemoveAll(r => r == null
+                || string.IsNullOrEmpty(r.Path));
+            foreach (var r in Items) {
+                r.Label = r.Label ?? ""; r.When = r.When ?? "";
+            }
+        }
+    }
 
     public static class RecentStore
     {
         public static void Add(string storePath, string projectPath, string label)
         {
             var data = JsonStore.Load<RecentData>(storePath) ?? new RecentData();
+            data.Normalize();
             data.Items.RemoveAll(r => string.Equals(r.Path, projectPath, StringComparison.OrdinalIgnoreCase));
             data.Items.Insert(0, new RecentEntry {
                 Path = projectPath, Label = label,
@@ -731,7 +1062,9 @@ namespace BanshkhaliJamaatStudio
         public static List<RecentEntry> List(string storePath)
         {
             var data = JsonStore.Load<RecentData>(storePath);
-            return data == null ? new List<RecentEntry>() : data.Items;
+            if (data == null) return new List<RecentEntry>();
+            data.Normalize();
+            return data.Items;
         }
     }
 
@@ -765,6 +1098,7 @@ namespace BanshkhaliJamaatStudio
                 var m = (UpdateManifest)ser.ReadObject(ms);
                 if (m == null || string.IsNullOrEmpty(m.version) || string.IsNullOrEmpty(m.zipUrl))
                     throw new InvalidDataException("Update তথ্য ঠিক নেই");
+                m.sha256 = m.sha256 ?? ""; m.notes = m.notes ?? "";
                 return m;
             }
         }
@@ -821,6 +1155,134 @@ namespace BanshkhaliJamaatStudio
                 return Path.GetDirectoryName(f);
             throw new InvalidDataException("Update ফাইলে software পাওয়া যায়নি");
         }
+
+        /* Safe update swap (v0.6.0 C-01): copy the new files to a
+           staging folder and verify every hash, back up ALL files that
+           will be replaced, then swap. Any failure rolls everything
+           back — the old exe is restored, added files are removed —
+           so a failed update can never brick the app. User data
+           (settings.ini, data\, backup-*) is never touched.
+           beforeSwapFile (test hook) runs before each file is swapped. */
+        public static void ApplyUpdate(string srcDir, string baseDir,
+            string backupDir, Action<string> beforeSwapFile)
+        {
+            if (!File.Exists(Path.Combine(srcDir, AppInfo.ExeName)))
+                throw new InvalidDataException("Update ফাইলে software পাওয়া যায়নি");
+            var relFiles = new List<string>();
+            foreach (string f in Directory.GetFiles(srcDir, "*",
+                SearchOption.AllDirectories)) {
+                string rel = f.Substring(srcDir.Length)
+                    .TrimStart(Path.DirectorySeparatorChar,
+                        Path.AltDirectorySeparatorChar);
+                string top = rel.Split(Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar)[0];
+                if (rel.Equals("settings.ini", StringComparison.OrdinalIgnoreCase)
+                    || top.Equals("data", StringComparison.OrdinalIgnoreCase)
+                    || top.StartsWith("backup-", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                relFiles.Add(rel);
+            }
+            if (relFiles.Count == 0)
+                throw new InvalidDataException("Update ফাইলে software পাওয়া যায়নি");
+            // exe last, so a mid-swap failure leaves the old exe in place
+            relFiles.Sort((a, b) => {
+                bool ae = a.Equals(AppInfo.ExeName, StringComparison.OrdinalIgnoreCase);
+                bool be = b.Equals(AppInfo.ExeName, StringComparison.OrdinalIgnoreCase);
+                return ae == be ? string.Compare(a, b, StringComparison.OrdinalIgnoreCase)
+                    : ae ? 1 : -1;
+            });
+
+            string staging = Path.Combine(Path.GetTempPath(),
+                "bj-update-apply-" + Guid.NewGuid().ToString("N"));
+            var backedUp = new List<string>();  // existed before, in backupDir
+            var added = new List<string>();     // did not exist before
+            string exePath = Path.Combine(baseDir, AppInfo.ExeName);
+            string oldExe = exePath + ".old";
+            bool exeMoved = false;
+            try {
+                // 1) staging copy + verify
+                foreach (string rel in relFiles) {
+                    string staged = Path.Combine(staging, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(staged));
+                    File.Copy(Path.Combine(srcDir, rel), staged, true);
+                    if (!VerifySha256(staged, Sha256Hex(Path.Combine(srcDir, rel))))
+                        throw new InvalidDataException(
+                            "Update ফাইল যাচাই হয়নি: " + rel);
+                }
+                // 2) back up every file that will be replaced
+                Directory.CreateDirectory(backupDir);
+                foreach (string rel in relFiles) {
+                    string dest = Path.Combine(baseDir, rel);
+                    if (File.Exists(dest)) {
+                        string bak = Path.Combine(backupDir, rel);
+                        Directory.CreateDirectory(Path.GetDirectoryName(bak));
+                        File.Copy(dest, bak, true);
+                        backedUp.Add(rel);
+                    } else added.Add(rel);
+                }
+                // 3) swap
+                foreach (string rel in relFiles) {
+                    if (beforeSwapFile != null) beforeSwapFile(rel);
+                    string dest = Path.Combine(baseDir, rel);
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    if (rel.Equals(AppInfo.ExeName,
+                        StringComparison.OrdinalIgnoreCase)
+                        && File.Exists(dest)) {
+                        // running exe cannot be overwritten, but can be renamed
+                        if (File.Exists(oldExe)) File.Delete(oldExe);
+                        File.Move(dest, oldExe);
+                        exeMoved = true;
+                    }
+                    File.Copy(Path.Combine(staging, rel), dest, true);
+                }
+                // 4) verify the installed exe matches the staged one
+                if (!File.Exists(exePath) || !VerifySha256(exePath,
+                    Sha256Hex(Path.Combine(staging, AppInfo.ExeName))))
+                    throw new InvalidDataException(
+                        "নতুন software ঠিকমতো বসেনি।");
+            } catch (Exception ex) {
+                // rollback: restore backups, remove added, restore exe
+                var errors = new List<string>();
+                foreach (string rel in added) {
+                    try {
+                        string dest = Path.Combine(baseDir, rel);
+                        if (File.Exists(dest)) File.Delete(dest);
+                    } catch (Exception e2) { errors.Add(rel + ": " + e2.Message); }
+                }
+                foreach (string rel in backedUp) {
+                    try {
+                        string dest = Path.Combine(baseDir, rel);
+                        if (rel.Equals(AppInfo.ExeName,
+                            StringComparison.OrdinalIgnoreCase)) {
+                            if (File.Exists(dest)) File.Delete(dest);
+                            if (exeMoved && File.Exists(oldExe))
+                                File.Move(oldExe, dest);
+                            else File.Copy(Path.Combine(backupDir, rel), dest, true);
+                        } else {
+                            Directory.CreateDirectory(
+                                Path.GetDirectoryName(dest));
+                            File.Copy(Path.Combine(backupDir, rel), dest, true);
+                        }
+                    } catch (Exception e2) { errors.Add(rel + ": " + e2.Message); }
+                }
+                // last-resort exe restore if it was moved but not in backups
+                try {
+                    if (!File.Exists(exePath) && File.Exists(oldExe))
+                        File.Move(oldExe, exePath);
+                } catch (Exception e2) { errors.Add("exe: " + e2.Message); }
+                string msg = "আপডেট হয়নি (" + ex.Message + ")। "
+                    + (File.Exists(exePath)
+                        ? "আগের সংস্করণই ঠিকমতো চলবে।"
+                        : "আগের সংস্করণ backup ফোল্ডারে আছে: " + backupDir);
+                if (errors.Count > 0)
+                    msg += " কিছু ফাইল ফেরত আনা যায়নি: "
+                        + string.Join(", ", errors.ToArray());
+                throw new InvalidDataException(msg, ex);
+            } finally {
+                try { if (Directory.Exists(staging)) Directory.Delete(staging, true); }
+                catch { }
+            }
+        }
     }
 
     // ---------- FFmpeg argument building (pure, testable) ----------
@@ -829,42 +1291,6 @@ namespace BanshkhaliJamaatStudio
         static string Q(string s) { return "\"" + s.Replace("\"", "\\\"") + "\""; }
         static string Num(double v)
         { return v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture); }
-
-        /* Video package export: footage scaled/cropped into the top area of
-           the design frame; a pre-rendered transparent overlay PNG (panel,
-           logo bug, chip, texts) is composited over it. Audio loudnorm. */
-        public static string BuildVideoExport(
-            string inputVideo, string overlayPng, string outputMp4,
-            int outW, int outH, int footX, int footY, int footW, int footH,
-            double trimStart, double trimEnd, bool hasAudio, bool smallUpload)
-        {
-            var sb = new StringBuilder();
-            sb.Append("-y ");
-            if (trimStart > 0.01) sb.Append("-ss ").Append(Num(trimStart)).Append(' ');
-            if (trimEnd > trimStart + 0.1)
-                sb.Append("-t ").Append(Num(trimEnd - trimStart)).Append(' ');
-            sb.Append("-i ").Append(Q(inputVideo)).Append(' ');
-            sb.Append("-loop 1 -i ").Append(Q(overlayPng)).Append(' ');
-            sb.Append("-filter_complex \"");
-            sb.Append("[0:v]scale=").Append(footW).Append(':').Append(footH)
-              .Append(":force_original_aspect_ratio=increase,crop=")
-              .Append(footW).Append(':').Append(footH)
-              .Append(",fps=30,setsar=1[foot];");
-            sb.Append("color=c=0x0B4B29:s=").Append(outW).Append('x').Append(outH)
-              .Append(":r=30[bg];");
-            sb.Append("[bg][foot]overlay=").Append(footX).Append(':').Append(footY).Append(":shortest=1[base];");
-            sb.Append("[base][1:v]overlay=0:0:shortest=1,format=yuv420p[vout]\" ");
-            sb.Append("-map \"[vout]\" ");
-            if (hasAudio) {
-                sb.Append("-map 0:a? -af \"loudnorm=I=-14:TP=-1.5:LRA=11\" ")
-                  .Append("-c:a aac -b:a 160k -ar 48000 ");
-            } else sb.Append("-an ");
-            sb.Append("-c:v libx264 -preset ").Append(smallUpload ? "veryfast" : "medium")
-              .Append(" -crf ").Append(smallUpload ? "26" : "21")
-              .Append(" -profile:v high -movflags +faststart ");
-            sb.Append(Q(outputMp4));
-            return sb.ToString();
-        }
 
         public static string BuildProbeDuration(string inputVideo)
         { return "-i " + Q(inputVideo); } // parse Duration from stderr

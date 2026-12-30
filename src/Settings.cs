@@ -10,12 +10,27 @@ namespace BanshkhaliJamaatStudio
 {
     public partial class MainForm
     {
+        /* Keep unsaved Settings edits across a rebuild (org switch,
+           logo change) instead of silently discarding them. */
+        void HarvestSettingsBoxes()
+        {
+            if (_settingsBoxes != null)
+                foreach (var kv in _settingsBoxes)
+                    _settings[kv.Key] = kv.Value.Text.Trim();
+            if (_settingsSizeCombo != null)
+                _settings["DefaultSize"] =
+                    _settingsSizeCombo.SelectedIndex.ToString();
+        }
+
         void ShowSettings()
         {
+            if (BlockedByExport()) return;
             ClearContent();
+            _onSettings = true;
             Heading("Settings", 14);
             int y = 58;
             var boxes = new System.Collections.Generic.Dictionary<string, TextBox>();
+            _settingsBoxes = boxes;
 
             for (int org = 0; org < 3; org++) {
                 int captured = org;
@@ -52,23 +67,53 @@ namespace BanshkhaliJamaatStudio
                 ActionButton("লোগো বদলান", 460, y - 6, 130, (s, e) => {
                     using (var dlg = new OpenFileDialog { Filter = "ছবি|*.png;*.jpg;*.jpeg" }) {
                         if (dlg.ShowDialog() != DialogResult.OK) return;
-                        string dir = Path.Combine(_baseDir, "data", "logos");
-                        Directory.CreateDirectory(dir);
-                        string dest = Path.Combine(dir, "org" + captured + Path.GetExtension(dlg.FileName));
-                        File.Copy(dlg.FileName, dest, true);
-                        _settings["Logo" + captured] = Path.Combine("data", "logos", Path.GetFileName(dest));
-                        SaveSettings();
-                        Image old;
-                        if (_orgLogos.TryGetValue(captured, out old)) { _orgLogos.Remove(captured); old.Dispose(); }
-                        MessageBox.Show("লোগো বদলানো হয়েছে।");
-                        ShowSettings();
+                        try {
+                            // validate it really is an image first
+                            using (var test = LoadImageUnlocked(dlg.FileName)) { }
+                            string dir = Path.Combine(_baseDir, "data", "logos");
+                            Directory.CreateDirectory(dir);
+                            // unique name: never overwrite a file the cached
+                            // logo may still hold (C-05 crash)
+                            string dest = Path.Combine(dir, "org" + captured + "-"
+                                + Guid.NewGuid().ToString("N").Substring(0, 8)
+                                + Path.GetExtension(dlg.FileName));
+                            File.Copy(dlg.FileName, dest, false);
+                            string oldSetting = IniFile.Get(_settings,
+                                "Logo" + captured, "");
+                            Image old;
+                            if (_orgLogos.TryGetValue(captured, out old)) {
+                                _orgLogos.Remove(captured); old.Dispose();
+                            }
+                            _settings["Logo" + captured] = Path.Combine(
+                                "data", "logos", Path.GetFileName(dest));
+                            if (!SaveSettings()) return;
+                            // remove the replaced logo file, best effort
+                            try {
+                                if (oldSetting.Length > 0) {
+                                    string oldPath = Path.IsPathRooted(oldSetting)
+                                        ? oldSetting
+                                        : Path.Combine(_baseDir, oldSetting);
+                                    if (File.Exists(oldPath)
+                                        && !PathGuard.SamePath(oldPath, dest))
+                                        File.Delete(oldPath);
+                                }
+                            } catch { }
+                            HarvestSettingsBoxes();
+                            MessageBox.Show("লোগো বদলানো হয়েছে।");
+                            ShowSettings();
+                        } catch (Exception ex) {
+                            ErrorLog.Append(_baseDir, "LogoChange", ex);
+                            MessageBox.Show("লোগো বদলানো যায়নি: " + ex.Message
+                                + "\nআগের লোগোই থাকবে।");
+                        }
                     }
                 });
                 ActionButton("ডিফল্ট লোগো", 600, y - 6, 130, (s, e) => {
                     _settings["Logo" + captured] = "";
-                    SaveSettings();
+                    if (!SaveSettings()) return;
                     Image old;
                     if (_orgLogos.TryGetValue(captured, out old)) { _orgLogos.Remove(captured); old.Dispose(); }
+                    HarvestSettingsBoxes();
                     ShowSettings();
                 });
                 y += 48;
@@ -96,27 +141,30 @@ namespace BanshkhaliJamaatStudio
             };
             sizeCombo.Items.AddRange(new object[] { "Landscape 1280×787", "বর্গ 1080×1080" });
             sizeCombo.SelectedIndex = IniFile.Get(_settings, "DefaultSize", "0") == "1" ? 1 : 0;
+            _settingsSizeCombo = sizeCombo;
             _content.Controls.Add(sizeCombo);
             y += 48;
 
             ActionButton("Settings সেভ করুন", 24, y, 200, (s, e) => {
-                foreach (var kv in boxes) _settings[kv.Key] = kv.Value.Text.Trim();
-                _settings["DefaultSize"] = sizeCombo.SelectedIndex.ToString();
-                SaveSettings();
-                MessageBox.Show("Settings সেভ হয়েছে।");
+                HarvestSettingsBoxes();
+                if (SaveSettings()) MessageBox.Show("Settings সেভ হয়েছে।");
             }, primary: true);
             y += 60;
 
             // ----- পদবি তালিকা সম্পাদনা -----
+            // bound to the org this list was built for (C-03): nav org
+            // switches rebuild Settings, and writes can never land in
+            // another organisation's list
+            var titleEditor = new TitleListEditor(_titles, _org);
             var th = new Label {
-                Text = "পদবির তালিকা — " + Orgs.Names[_org] +
+                Text = "পদবির তালিকা — " + Orgs.Names[titleEditor.Org] +
                        "  (নাম ও ছবি নিজে বসান; ড্রপডাউনে সিলেক্ট করলেই চলে আসবে)",
                 Location = new Point(24, y), AutoSize = true,
                 Font = new Font("Segoe UI", 12f, FontStyle.Bold), ForeColor = Renderer.Green2
             };
             _content.Controls.Add(th); y += 62;
             var list = new ListBox { Location = new Point(24, y), Width = 300, Height = 220 };
-            foreach (var entry in _titles.ForOrg(_org)) list.Items.Add(entry.Title);
+            foreach (var entry in titleEditor.Entries) list.Items.Add(entry.Title);
             _content.Controls.Add(list);
             var titleBox = new TextBox { Location = new Point(340, y), Width = 300, MaxLength = 60 };
             var nameBox = new TextBox { Location = new Point(340, y + 40), Width = 300, MaxLength = 40 };
@@ -132,49 +180,44 @@ namespace BanshkhaliJamaatStudio
             string pendingPhoto = "";
             list.SelectedIndexChanged += (s, e) => {
                 int i = list.SelectedIndex;
-                if (i < 0) return;
-                var entry = _titles.ForOrg(_org)[i];
+                if (i < 0 || i >= titleEditor.Entries.Count) return;
+                var entry = titleEditor.Entries[i];
                 titleBox.Text = entry.Title;
                 nameBox.Text = entry.Name;
                 pendingPhoto = entry.PhotoPath;
-                photoLabel.Text = "ছবি: " + (entry.PhotoPath.Length > 0
+                photoLabel.Text = "ছবি: " + ((entry.PhotoPath ?? "").Length > 0
                     ? Path.GetFileName(entry.PhotoPath) : "নেই");
             };
             ActionButton("ছবি বেছে নিন", 340, y + 112, 150, (s, e) => {
                 using (var dlg = new OpenFileDialog { Filter = "ছবি|*.jpg;*.jpeg;*.png" }) {
                     if (dlg.ShowDialog() != DialogResult.OK) return;
-                    string dir = Path.Combine(_baseDir, "data", "photos");
-                    Directory.CreateDirectory(dir);
-                    string dest = Path.Combine(dir,
-                        Guid.NewGuid().ToString("N") + Path.GetExtension(dlg.FileName));
-                    File.Copy(dlg.FileName, dest, true);
-                    pendingPhoto = dest;
-                    photoLabel.Text = "ছবি: " + Path.GetFileName(dest);
+                    try {
+                        using (var test = LoadImageUnlocked(dlg.FileName)) { }
+                        string dir = Path.Combine(_baseDir, "data", "photos");
+                        Directory.CreateDirectory(dir);
+                        string dest = Path.Combine(dir,
+                            Guid.NewGuid().ToString("N") + Path.GetExtension(dlg.FileName));
+                        File.Copy(dlg.FileName, dest, false);
+                        pendingPhoto = dest;
+                        photoLabel.Text = "ছবি: " + Path.GetFileName(dest);
+                    } catch (Exception ex) {
+                        ErrorLog.Append(_baseDir, "TitlePhotoPick", ex);
+                        MessageBox.Show("ছবি নেওয়া যায়নি: " + ex.Message);
+                    }
                 }
             });
             ActionButton("সেভ / যোগ করুন", 340, y + 158, 150, (s, e) => {
                 if (titleBox.Text.Trim().Length == 0) {
                     MessageBox.Show("পদবি লিখুন।"); return;
                 }
-                int i = list.SelectedIndex;
-                TitleEntry entry;
-                if (i >= 0 && _titles.ForOrg(_org)[i].Title == titleBox.Text.Trim()) {
-                    entry = _titles.ForOrg(_org)[i];
-                } else {
-                    entry = new TitleEntry();
-                    _titles.ForOrg(_org).Add(entry);
-                    list.Items.Add(titleBox.Text.Trim());
-                }
-                entry.Title = titleBox.Text.Trim();
-                entry.Name = nameBox.Text.Trim();
-                entry.PhotoPath = pendingPhoto;
-                SaveTitles();
-                MessageBox.Show("সেভ হয়েছে।");
+                bool added = titleEditor.Save(list.SelectedIndex,
+                    titleBox.Text, nameBox.Text, pendingPhoto);
+                if (added) list.Items.Add(titleBox.Text.Trim());
+                if (SaveTitles()) MessageBox.Show("সেভ হয়েছে।");
             }, primary: true);
             ActionButton("বাদ দিন", 500, y + 158, 110, (s, e) => {
                 int i = list.SelectedIndex;
-                if (i < 0) return;
-                _titles.ForOrg(_org).RemoveAt(i);
+                if (!titleEditor.DeleteAt(i)) return;
                 list.Items.RemoveAt(i);
                 SaveTitles();
             });
@@ -197,28 +240,47 @@ namespace BanshkhaliJamaatStudio
 
         void CheckUpdate(Label status)
         {
+            if (ExportGuard.IsRunning) {
+                status.Text = "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।";
+                return;
+            }
+            if (_updateBusy) return;
+            _updateBusy = true;
             status.Text = "আপডেট চেক হচ্ছে…";
             var thread = new Thread(() => {
                 try {
                     string url = IniFile.Get(_settings, "UpdateManifestUrl", AppInfo.DefaultManifestUrl);
                     var manifest = UpdateCore.FetchManifest(url);
                     if (UpdateCore.CompareVersions(manifest.version, AppInfo.Version) <= 0) {
-                        BeginInvoke((Action)(() =>
+                        UiInvoke(() => {
+                            _updateBusy = false;
                             status.Text = "আপনার সংস্করণই সর্বশেষ (v" + AppInfo.Version +
-                                ") — সার্ভারে v" + manifest.version + "।"));
+                                ") — সার্ভারে v" + manifest.version + "।";
+                        });
                         return;
                     }
-                    BeginInvoke((Action)(() => {
+                    UiInvoke(() => {
+                        if (ExportGuard.IsRunning) {
+                            _updateBusy = false;
+                            status.Text = "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।";
+                            return;
+                        }
                         var answer = MessageBox.Show(
                             "নতুন সংস্করণ v" + manifest.version + " পাওয়া গেছে।\n" +
                             manifest.notes + "\n\nএখনই আপডেট করবেন? Settings ও প্রজেক্ট ঠিক থাকবে।",
                             "আপডেট", MessageBoxButtons.YesNo);
                         if (answer == DialogResult.Yes) DownloadAndApply(manifest, status);
-                        else status.Text = "আপডেট পরে করা যাবে।";
-                    }));
-                } catch {
-                    BeginInvoke((Action)(() =>
-                        status.Text = "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।"));
+                        else {
+                            _updateBusy = false;
+                            status.Text = "আপডেট পরে করা যাবে।";
+                        }
+                    });
+                } catch (Exception ex) {
+                    ErrorLog.Append(_baseDir, "CheckUpdate", ex);
+                    UiInvoke(() => {
+                        _updateBusy = false;
+                        status.Text = "আপডেট সার্ভারে পৌঁছানো যায়নি (ইন্টারনেট চেক করুন)। সফটওয়্যার স্বাভাবিক চলবে।";
+                    });
                 }
             });
             thread.IsBackground = true;
@@ -227,11 +289,17 @@ namespace BanshkhaliJamaatStudio
 
         void DownloadAndApply(UpdateManifest manifest, Label status)
         {
+            if (ExportGuard.IsRunning) {
+                _updateBusy = false;
+                status.Text = "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।";
+                return;
+            }
             status.Text = "ডাউনলোড হচ্ছে…";
             var thread = new Thread(() => {
                 try {
                     string tmpZip = Path.Combine(Path.GetTempPath(),
-                        "bj-update-" + manifest.version + ".zip");
+                        "bj-update-" + manifest.version + "-"
+                        + Guid.NewGuid().ToString("N") + ".zip");
                     ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                     using (var wc = new WebClient()) {
                         UpdateCore.SetNoCacheHeaders(wc);
@@ -239,29 +307,30 @@ namespace BanshkhaliJamaatStudio
                     }
                     if (!UpdateCore.VerifySha256(tmpZip, manifest.sha256))
                         throw new InvalidDataException("ডাউনলোড করা ফাইল যাচাই হয়নি (SHA-256 মেলেনি)।");
-                    string staging = Path.Combine(Path.GetTempPath(), "bj-update-staging");
+                    string staging = Path.Combine(Path.GetTempPath(),
+                        "bj-update-staging-" + Guid.NewGuid().ToString("N"));
                     string srcDir = UpdateCore.ExtractUpdate(tmpZip, staging);
-                    // backup current exe, then swap in new files (settings/data untouched)
+                    if (ExportGuard.IsRunning)
+                        throw new InvalidDataException(
+                            "ভিডিও এক্সপোর্ট চলছে — এক্সপোর্ট শেষ হলে আপডেট করুন।");
+                    // staging copy + verify, back up all replaced files,
+                    // swap with rollback on any failure (C-01)
+                    string backupDir = Path.Combine(_baseDir,
+                        "backup-v" + AppInfo.Version);
+                    UpdateCore.ApplyUpdate(srcDir, _baseDir, backupDir, null);
                     string exePath = Path.Combine(_baseDir, AppInfo.ExeName);
-                    string backupDir = Path.Combine(_baseDir, "backup-v" + AppInfo.Version);
-                    Directory.CreateDirectory(backupDir);
-                    File.Copy(exePath, Path.Combine(backupDir, AppInfo.ExeName), true);
-                    string oldExe = exePath + ".old";
-                    if (File.Exists(oldExe)) File.Delete(oldExe);
-                    File.Move(exePath, oldExe);
-                    foreach (string file in Directory.GetFiles(srcDir)) {
-                        string name = Path.GetFileName(file);
-                        if (name.Equals("settings.ini", StringComparison.OrdinalIgnoreCase)) continue;
-                        File.Copy(file, Path.Combine(_baseDir, name), true);
-                    }
-                    BeginInvoke((Action)(() => {
+                    UiInvoke(() => {
+                        _updateBusy = false;
                         MessageBox.Show("আপডেট হয়ে গেছে। সফটওয়্যার আবার চালু হচ্ছে…");
                         Process.Start(exePath);
                         Application.Exit();
-                    }));
+                    });
                 } catch (Exception ex) {
-                    BeginInvoke((Action)(() =>
-                        status.Text = "আপডেট হয়নি: " + ex.Message + " আগের সংস্করণই চলবে।"));
+                    ErrorLog.Append(_baseDir, "DownloadAndApply", ex);
+                    UiInvoke(() => {
+                        _updateBusy = false;
+                        status.Text = "আপডেট হয়নি: " + ex.Message;
+                    });
                 }
             });
             thread.IsBackground = true;
