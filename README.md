@@ -6,6 +6,22 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.7.0 (Blueprint Phase 2 — video timing system): element
+lifetimes per blueprint table (logo bug static whole video after
+build-in, optional shine/flip at most every 30s default off; headline
+strap 0.5-6s; quote panel by word count; locator chip 0-4.5s; ticker
+default off; intro 3s/outro 3.5s optional on every video design;
+exit animations for all elements; timing kept with animation off;
+persistent strap opt-in only). Multi-speaker lower thirds: list editor
+(name + পদবি dropdown auto-fill from saved titles, blank clears
+name/photo, start+duration, capture from preview playhead, overlap/
+>10s Bengali warnings, sort by time, return speaker 4.5s default);
+name is its own timed layer in every design, never baked into panels;
+panel designs run footage full-frame behind the timed panel. Live
+design removed (11 video designs); old live projects open in the 16:9
+package with a Bengali notice, old single name/title maps to the first
+speaker entry. Preview shows timing label + element set per playhead
+(pause/seek shows the design composite at that moment).
 Version 0.6.0 (safety fixes, no design/timing change): update swap with
 staging+verify+full backup+rollback (failed update can never brick the
 app, refused during export); export locks navigation/design/org and

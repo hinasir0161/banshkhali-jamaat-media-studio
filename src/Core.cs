@@ -16,7 +16,7 @@ namespace BanshkhaliJamaatStudio
 
     public static class AppInfo
     {
-        public const string Version = "0.6.0";
+        public const string Version = "0.7.0";
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
            is NOT created yet. Once the user creates it (public) and uploads
@@ -766,7 +766,7 @@ namespace BanshkhaliJamaatStudio
             new TypeDef("titlecard", "টাইটেল কার্ড ১৯২০×১০৮০", "card", "থাম্বনেইল",
                 new FieldDef("programme", "কর্মসূচির নাম", "কর্মসূচির নাম এখানে বসবে"))
                 { HasPhoto = false },
-            // ভিডিও (12 designs, v0.4.0)
+            // ভিডিও (11 designs, v0.7.0 — live frame removed, no live feature)
             new TypeDef("video-square", "ভিডিও বর্গ প্যানেল (১:১)", "video", "ভিডিও",
                 new FieldDef("quote1", "উক্তি (প্রথম লাইন)", "“বক্তব্যের মূল উক্তি এখানে বসবে,"),
                 new FieldDef("quote2", "উক্তি (দ্বিতীয় লাইন)", "দ্বিতীয় লাইন এখানে বসবে”"),
@@ -818,10 +818,6 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("name", "নাম", "নাম এখানে বসবে"),
                 new FieldDef("title", "পদবি", title: true),
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)")) { HasPhoto = false },
-            new TypeDef("video-live", "লাইভ ফ্রেম (১৬:৯)", "video", "ভিডিও",
-                new FieldDef("programme", "কর্মসূচির নাম", "কর্মসূচির নাম এখানে বসবে"),
-                new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
-                new FieldDef("place", "স্থান", "বাঁশখালী")) { HasPhoto = false },
             new TypeDef("video-press", "প্রেস ব্রিফিং (১৬:৯)", "video", "ভিডিও",
                 new FieldDef("headline", "বক্তব্যের মূল কথা", "বক্তব্যের মূল কথা এখানে বসবে"),
                 new FieldDef("ticker", "চলমান লেখা (টিকার)",
@@ -963,6 +959,9 @@ namespace BanshkhaliJamaatStudio
         /* v0.1.x landscape project ids -> v0.2.0 square equivalents. */
         public static string MapOldId(string id)
         {
+            // v0.7.0: live design removed (no live feature) — old live
+            // projects open in the nearest 16:9 design, fields/clips kept
+            if (id == "video-live") return "video-wide";
             if (id == "quote-square") return "quote";
             if (id == "notice") return "notice-meeting";
             foreach (var t in Types) if (t.Id == id) return id;
@@ -1002,6 +1001,9 @@ namespace BanshkhaliJamaatStudio
         // v0.4.0 video editor (null in old projects — always null-check)
         [DataMember] public List<ClipItem> Clips;
         [DataMember] public VideoOptionsData VideoOptions;
+        // v0.7.0 multi-speaker lower thirds (null in old projects —
+        // EnsureSpeakers maps the old single name/title fields)
+        [DataMember] public List<SpeakerEntry> Speakers;
         /* Coalesce every member a corrupt/old file may leave null (C-04). */
         public void Normalize()
         {
@@ -1021,6 +1023,29 @@ namespace BanshkhaliJamaatStudio
                 foreach (var c in Clips) c.Normalize();
             }
             if (VideoOptions != null) VideoOptions.Normalize();
+            if (Speakers != null) {
+                Speakers.RemoveAll(sp => sp == null);
+                foreach (var sp in Speakers) sp.Normalize();
+            }
+        }
+        /* Old projects (no Speakers list) get one speaker entry from the
+           legacy name/title fields + LowerStart/LowerDur, so the single
+           name keeps showing in its old window. New projects keep their
+           list as saved. Always returns at least one entry. */
+        public List<SpeakerEntry> EnsureSpeakers()
+        {
+            Normalize();
+            if (Speakers == null || Speakers.Count == 0) {
+                string name, title;
+                Fields.TryGetValue("name", out name);
+                Fields.TryGetValue("title", out title);
+                double start = VideoOptions != null ? VideoOptions.LowerStart : 1;
+                double dur = VideoOptions != null ? VideoOptions.LowerDur : 6;
+                Speakers = new List<SpeakerEntry> {
+                    SpeakerTiming.FromLegacy(name ?? "", title ?? "",
+                        PhotoPath, start, dur) };
+            }
+            return Speakers;
         }
     }
 

@@ -84,3 +84,21 @@ User test steps:
       + outro) 18.0s 1920x1080 H.264+AAC, frames visually checked
 - [ ] User PC: GDI+ Bengali rendering of new layouts, preview player,
       notice PDF print check on low-config PC
+
+## v0.7.0 (2026-12-30) — Blueprint Phase 2: video timing system
+- [x] Harness 164/164 (all v0.6.0 checks + live removed/mapped, ticker+
+      shine+strap default off, element windows headline 0.5-6 / quote
+      word-count / locator 0-4.5 / logo whole, intro3/outro3.5 optional
+      per design, logo 30s cycle only when enabled, speaker overlap/
+      gap/>10s Bengali warnings, sort, return 4.5s, two speaker windows
+      in filtergraph, animation-off keeps timing, preview visibility
+      per playhead, old live+name project mapping, speakers roundtrip,
+      corrupt speaker coalesce)
+- [x] Build 0 warnings/0 errors; exe PE32 x86; ffmpeg.exe PE32 x86
+- [x] Real exports via app filtergraph: multi-speaker 16:9 36.5s
+      (intro 3s, speakers 1-7s + 14-20s, outro 3.5s) frames before/
+      during/between/after proving name absent outside windows;
+      square news 28s panel 0.5-6s gone after, speaker2 20-26s without
+      panel — files/video-timing-proof.jpg visually checked
+- [ ] User PC: Windows UI speaker editor, GDI+ Bengali speaker bars,
+      WMP preview timing approximation, export on low-config PC

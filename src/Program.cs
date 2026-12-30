@@ -82,9 +82,18 @@ namespace BanshkhaliJamaatStudio
         readonly List<ClipItem> _clips = new List<ClipItem>();
         VideoOptionsData _videoOpt = new VideoOptionsData();
         ListBox _clipList;
-        TextBox _trimStart, _trimEnd, _lowerStartBox, _lowerDurBox, _titleDurBox, _outroDurBox;
+        TextBox _trimStart, _trimEnd, _titleDurBox, _outroDurBox;
         Label _totalDurLabel, _etaLabel, _previewTimeLabel;
         CheckBox _muteCheck, _loudnormCheck, _fadeCheck, _animCheck, _logoCheck;
+        // v0.7.0 multi-speaker + timing state
+        readonly List<SpeakerEntry> _speakers = new List<SpeakerEntry>();
+        bool _speakersFromProject;
+        ListBox _speakerList;
+        TextBox _speakerName, _speakerStart, _speakerDur, _headlineDurBox;
+        ComboBox _speakerTitle;
+        Label _speakerWarn, _timingLabel;
+        CheckBox _tickerCheck, _shineCheck, _strapCheck, _introCheck, _outroCheck;
+        string _previewSignature = "";
         ComboBox _fillCombo, _qualityCombo, _logoPosCombo, _logoSizeCombo, _rotateCombo;
         TrackBar _volumeBar, _seekBar;
         ProgressBar _progress;

@@ -22,6 +22,15 @@ namespace BanshkhaliJamaatStudio
             foreach (var kv in _titleCombos) d.F[kv.Key] = kv.Value.Text;
             foreach (var kv in _datePickers) d.F[kv.Key] = BengaliDate.ToIso(kv.Value.Value);
             d.LogoPos = _videoOpt.LogoPos; d.LogoSize = _videoOpt.LogoSize;
+            if (_type != null && _type.Module == "video") {
+                d.Speakers = CloneSpeakers(_speakers);
+                d.VideoOpt = CloneOptions(_videoOpt);
+                d.PreviewTime = MainPreviewTime();
+                if (_speakers.Count > 0) {
+                    d.F["name"] = _speakers[0].Name ?? "";
+                    d.F["title"] = _speakers[0].Title ?? "";
+                }
+            }
             if (_titleTouched) d.F["__titleTouched"] = "1";
             return d;
         }
@@ -35,6 +44,55 @@ namespace BanshkhaliJamaatStudio
                 _preview.Image = bmp;
                 if (old != null) old.Dispose();
             } catch { }
+        }
+
+        static List<SpeakerEntry> CloneSpeakers(List<SpeakerEntry> list)
+        {
+            var copy = new List<SpeakerEntry>();
+            if (list != null) foreach (var sp in list)
+                if (sp != null) copy.Add(sp.Clone());
+            return copy;
+        }
+        /* Playhead position on the main footage timeline (all clips
+           joined, intro card excluded). No clip yet: 2s demo point so
+           headline + first name are visible in the design preview. */
+        double MainPreviewTime()
+        {
+            var clip = PreviewClip();
+            if (clip == null) return 2;
+            double t = 0;
+            foreach (var c in _clips) {
+                if (c == clip) break;
+                t += c.EffectiveDuration;
+            }
+            return t + Math.Max(0, _previewPos - clip.TrimStart);
+        }
+        string QuoteTextCurrent()
+        {
+            if (_type == null) return "";
+            string q = "";
+            foreach (string k in new[] { "quote1", "quote2", "quote3" }) {
+                TextBox b;
+                if (_boxes.TryGetValue(k, out b)) q += " " + b.Text;
+            }
+            return q.Trim();
+        }
+        /* Seed the speaker list once per video session / project: old
+           single name/title (kept fields or design defaults) becomes
+           the first entry in its old LowerStart/LowerDur window. */
+        void EnsureSpeakersSeeded(TypeDef type)
+        {
+            if (_speakersFromProject) { _speakersFromProject = false; return; }
+            if (_speakers.Count > 0) return;
+            string name = "", title = "";
+            string kept;
+            if (_keptFields.TryGetValue("name", out kept)) name = kept;
+            if (_keptFields.TryGetValue("title", out kept)) title = kept;
+            foreach (var f in type.Fields) {
+                if (f.Key == "name" && name.Length == 0) name = f.Default ?? "";
+            }
+            _speakers.Add(SpeakerTiming.FromLegacy(name, title, "",
+                _videoOpt.LowerStart, _videoOpt.LowerDur));
         }
 
         void BuildMaker(TypeDef type, bool keepFields = false)
@@ -73,8 +131,12 @@ namespace BanshkhaliJamaatStudio
             };
             _content.Controls.Add(switcher);
 
+            if (type.Module == "video") EnsureSpeakersSeeded(type);
             int y = 94;
             foreach (var f in type.Fields) {
+                // video name/পদবি live in the speaker list editor below
+                if (type.Module == "video" && (f.Key == "name" || f.IsTitle))
+                    continue;
                 var lab = new Label {
                     Text = f.Label, Location = new Point(24, y), Width = 300, Height = 20,
                     ForeColor = Renderer.Green2, Font = new Font("Segoe UI", 10f, FontStyle.Bold)
@@ -276,6 +338,16 @@ namespace BanshkhaliJamaatStudio
             if (entry == null) return;
             string name, photoPath;
             TitleApply.Resolve(entry, out name, out photoPath);
+            if (_type != null && _type.Module == "video") {
+                // speaker editor: blank entry clears name/photo at once
+                var sp = SelectedSpeaker();
+                if (sp != null) {
+                    sp.Name = name; sp.PhotoPath = photoPath;
+                    if (_speakerName != null) _speakerName.Text = name;
+                    RefreshSpeakerList(false);
+                }
+                return;
+            }
             TextBox nameBox;
             if (_boxes.TryGetValue("name", out nameBox)) nameBox.Text = name;
             if (_boxes.TryGetValue("signname", out nameBox)) nameBox.Text = name;
@@ -417,6 +489,11 @@ namespace BanshkhaliJamaatStudio
                 p.Clips = new List<ClipItem>();
                 foreach (var c in _clips) p.Clips.Add(c.Clone());
                 p.VideoOptions = CloneOptions(_videoOpt);
+                p.Speakers = CloneSpeakers(_speakers);
+                if (_speakers.Count > 0) {
+                    p.Fields["name"] = _speakers[0].Name ?? "";
+                    p.Fields["title"] = _speakers[0].Title ?? "";
+                }
                 if (_clips.Count > 0) p.VideoPath = _clips[0].Path;
                 JsonStore.Save(dlg.FileName, p);
                 _projectPath = dlg.FileName;
@@ -467,7 +544,16 @@ namespace BanshkhaliJamaatStudio
                     TrimStart = p.TrimStart, TrimEnd = p.TrimEnd });
             }
             if (p.VideoOptions != null) _videoOpt = CloneOptions(p.VideoOptions);
+            // old projects: single name/title -> first speaker entry
+            _speakers.Clear();
+            foreach (var sp in p.EnsureSpeakers()) _speakers.Add(sp.Clone());
+            _speakersFromProject = true;
+            bool wasLive = p.Type == "video-live";
             BuildMaker(Catalog.ById(p.Type));
+            if (wasLive)
+                MessageBox.Show("লাইভ ফ্রেম ডিজাইনটি বাদ দেওয়া হয়েছে (সফটওয়্যারে "
+                    + "লাইভ ফিচার নেই)। প্রজেক্টটি কাছাকাছি ওয়াইডস্ক্রিন প্যাকেজ "
+                    + "(১৬:৯) ডিজাইনে খোলা হয়েছে — লেখা, ক্লিপ ও নাম ঠিক আছে।");
             if (Catalog.IsLegacyLandscape(p.Type))
                 MessageBox.Show("এই প্রজেক্টটি আগের ল্যান্ডস্কেপ ডিজাইনে করা। " +
                     "এখন ডিজাইনটি বর্গ (1080×1080) আকারে খোলা হয়েছে, লেখা-ছবি ঠিক আছে।");
@@ -580,11 +666,99 @@ namespace BanshkhaliJamaatStudio
             _fadeCheck = OptCheck("শুরু-শেষে fade", 24, y,
                 _videoOpt.Fade, v => _videoOpt.Fade = v); y += 30;
 
-            SmallLabel("অ্যানিমেশন ও লোগো", 24, y); y += 24;
-            _animCheck = OptCheck("এলিমেন্ট + লোগো অ্যানিমেশন (ঘূর্ণন/ঝলক)", 24, y,
+            // ---- v0.7.0 multi-speaker lower thirds ----
+            SmallLabel("বক্তার নাম (লোয়ার থার্ড) — যার পালা, তার নাম তখনই আসবে", 24, y); y += 24;
+            _speakerList = new ListBox { Location = new Point(24, y), Width = 300,
+                Height = 76, Font = new Font("Segoe UI", 9.5f) };
+            _speakerList.SelectedIndexChanged += (s, e) => SyncSpeakerEditor();
+            _content.Controls.Add(_speakerList); y += 82;
+            ActionButton("＋ বক্তা যোগ করুন", 24, y, 146,
+                (s, e) => AddSpeaker(false), primary: true);
+            ActionButton("বাদ দিন", 178, y, 146, (s, e) => RemoveSpeaker());
+            y += 44;
+            ActionButton("একই বক্তা আবার বসান", 24, y, 146,
+                (s, e) => AddSpeaker(true));
+            ActionButton("সময় অনুযায়ী সাজান", 178, y, 146, (s, e) => {
+                var sel = SelectedSpeaker();
+                SpeakerTiming.SortByTime(_speakers);
+                RefreshSpeakerList(true);
+                if (sel != null) _speakerList.SelectedIndex = _speakers.IndexOf(sel);
+            });
+            y += 48;
+            _content.Controls.Add(new Label { Text = "নাম:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _speakerName = new TextBox { Location = new Point(80, y), Width = 244,
+                MaxLength = 40, Font = new Font("Segoe UI", 11f) };
+            _speakerName.TextChanged += (s, e) => {
+                var sp = SelectedSpeaker(); if (sp == null) return;
+                sp.Name = _speakerName.Text;
+                RefreshSpeakerList(false); RefreshPreview();
+            };
+            _content.Controls.Add(_speakerName); y += 36;
+            _content.Controls.Add(new Label { Text = "পদবি:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _speakerTitle = new ComboBox { Location = new Point(80, y), Width = 244,
+                DropDownStyle = ComboBoxStyle.DropDown, MaxLength = 60 };
+            foreach (var entry in _titles.ForOrg(_org))
+                _speakerTitle.Items.Add(entry.Title);
+            string lastSpeakerTitle = null;
+            _speakerTitle.TextChanged += (s, e) => {
+                var sp = SelectedSpeaker(); if (sp == null) return;
+                sp.Title = _speakerTitle.Text;
+                var exact = TitleApply.FindExact(_titles.ForOrg(_org),
+                    _speakerTitle.Text);
+                if (exact != null && exact.Title != lastSpeakerTitle) {
+                    lastSpeakerTitle = exact.Title;
+                    ApplyTitleEntry(exact.Title); // blank clears name/photo
+                } else if (exact == null) lastSpeakerTitle = null;
+                RefreshSpeakerList(false); RefreshPreview();
+            };
+            _speakerTitle.SelectionChangeCommitted += (s, e) => {
+                lastSpeakerTitle = _speakerTitle.Text.Trim();
+                ApplyTitleEntry(_speakerTitle.Text);
+                RefreshPreview();
+            };
+            _content.Controls.Add(_speakerTitle); y += 36;
+            _content.Controls.Add(new Label { Text = "শুরু (সেকেন্ড):",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _speakerStart = new TextBox { Location = new Point(130, y), Width = 60 };
+            _speakerStart.Leave += (s, e) => HarvestSpeakerTimes();
+            _content.Controls.Add(_speakerStart);
+            _content.Controls.Add(new Label { Text = "কতক্ষণ:",
+                Location = new Point(202, y + 3), AutoSize = true });
+            _speakerDur = new TextBox { Location = new Point(256, y), Width = 60 };
+            _speakerDur.Leave += (s, e) => HarvestSpeakerTimes();
+            _content.Controls.Add(_speakerDur); y += 38;
+            ActionButton("প্রিভিউর এই জায়গায় নাম বসান", 24, y, 300, (s, e) => {
+                var sp = SelectedSpeaker();
+                if (sp == null) { AddSpeaker(false); sp = SelectedSpeaker(); }
+                if (sp == null) return;
+                sp.Start = Math.Round(MainPreviewTime(), 2);
+                SpeakerTiming.SortByTime(_speakers);
+                RefreshSpeakerList(true);
+                _speakerList.SelectedIndex = _speakers.IndexOf(sp);
+                SyncSpeakerEditor(); RefreshPreview();
+            });
+            y += 44;
+            _speakerWarn = new Label { Location = new Point(24, y), Width = 300,
+                Height = 44, ForeColor = Color.Firebrick,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+            _content.Controls.Add(_speakerWarn); y += 48;
+            _content.Controls.Add(new Label {
+                Text = "নাম সাধারণত ৬ সেকেন্ড থাকে, তারপর চলে যায় — পুরো ভিডিও থাকে না। "
+                    + "প্রিভিউ চালিয়ে বক্তা শুরুর জায়গায় থামিয়ে উপরের বোতাম চাপুন।",
+                Location = new Point(24, y), Width = 300, Height = 44,
+                ForeColor = Color.Gray, Font = new Font("Segoe UI", 9f) });
+            y += 48;
+            RefreshSpeakerList(true);
+
+            SmallLabel("অ্যানিমেশন, লোগো ও সময়", 24, y); y += 24;
+            _animCheck = OptCheck("অ্যানিমেশন (আসা-যাওয়া মসৃণ হবে; বন্ধ করলেও সময় থাকবে)", 24, y,
                 _videoOpt.Animation, v => _videoOpt.Animation = v); y += 30;
-            _logoCheck = OptCheck("লোগো দেখান", 24, y,
-                _videoOpt.LogoOn, v => { _videoOpt.LogoOn = v; RefreshPreview(); }); y += 32;
+            _logoCheck = OptCheck("লোগো দেখান (পুরো ভিডিও, কোণে স্থির)", 24, y,
+                _videoOpt.LogoOn, v => { _videoOpt.LogoOn = v; RefreshPreview(); }); y += 30;
+            _shineCheck = OptCheck("লোগো ঝলক/flip (৩০ সেকেন্ডে একবার; ডিফল্ট বন্ধ)", 24, y,
+                _videoOpt.LogoShine, v => _videoOpt.LogoShine = v); y += 32;
             _content.Controls.Add(new Label { Text = "লোগোর জায়গা:",
                 Location = new Point(24, y + 3), AutoSize = true });
             _logoPosCombo = OptCombo(130, y, 90, new[] { "ডানে", "বামে" },
@@ -592,54 +766,63 @@ namespace BanshkhaliJamaatStudio
             _logoSizeCombo = OptCombo(228, y, 96, new[] { "ছোট", "মাঝারি", "বড়" },
                 _videoOpt.LogoSize, idx => { _videoOpt.LogoSize = idx; RefreshPreview(); });
             y += 40;
+            _strapCheck = OptCheck("হেডলাইন/প্যানেল পুরো ভিডিও রাখুন (ডিফল্ট বন্ধ)", 24, y,
+                _videoOpt.PersistentStrap,
+                v => { _videoOpt.PersistentStrap = v; RefreshPreview(); }); y += 30;
+            _content.Controls.Add(new Label { Text = "হেডলাইন কতক্ষণ (সেকেন্ড):",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _headlineDurBox = new TextBox { Location = new Point(210, y), Width = 60,
+                Text = _videoOpt.HeadlineDur.ToString("0.###") };
+            _headlineDurBox.Leave += (s, e) => {
+                double v;
+                if (double.TryParse(_headlineDurBox.Text, out v))
+                    _videoOpt.HeadlineDur = Math.Max(2, Math.Min(30, v));
+                _headlineDurBox.Text = _videoOpt.HeadlineDur.ToString("0.###");
+                RefreshPreview();
+            };
+            _content.Controls.Add(_headlineDurBox); y += 38;
+            if (VideoDesigns.HasTicker(_type.Id)) {
+                _tickerCheck = OptCheck("চলমান লেখা (টিকার) — ডিফল্ট বন্ধ", 24, y,
+                    _videoOpt.TickerOn,
+                    v => { _videoOpt.TickerOn = v; RefreshPreview(); });
+                y += 32;
+            }
 
             var spec = VideoDesigns.Spec(_type.Id);
-            if (spec.TitleOutro) {
-                SmallLabel("টাইটেল কার্ড ও আউট্রো (সেকেন্ড)", 24, y); y += 24;
-                _content.Controls.Add(new Label { Text = "টাইটেল:",
-                    Location = new Point(24, y + 3), AutoSize = true });
-                _titleDurBox = new TextBox { Location = new Point(90, y), Width = 60,
-                    Text = _videoOpt.TitleDur.ToString("0.###") };
-                _titleDurBox.Leave += (s, e) => {
-                    double v; if (double.TryParse(_titleDurBox.Text, out v))
-                        _videoOpt.TitleDur = Math.Max(0, Math.Min(10, v));
+            SmallLabel("ইনট্রো ও আউট্রো কার্ড (ঐচ্ছিক)", 24, y); y += 24;
+            _introCheck = OptCheck("ইনট্রো কার্ড (শুরুতে)", 24, y,
+                _videoOpt.EffectiveIntro(spec), v => {
+                    _videoOpt.IntroSetting = v ? 1 : 2;
+                    if (v && _videoOpt.TitleDur <= 0.1) _videoOpt.TitleDur = 3;
                     UpdateTotalDuration();
-                };
-                _content.Controls.Add(_titleDurBox);
-                _content.Controls.Add(new Label { Text = "আউট্রো:",
-                    Location = new Point(170, y + 3), AutoSize = true });
-                _outroDurBox = new TextBox { Location = new Point(232, y), Width = 60,
-                    Text = _videoOpt.OutroDur.ToString("0.###") };
-                _outroDurBox.Leave += (s, e) => {
-                    double v; if (double.TryParse(_outroDurBox.Text, out v))
-                        _videoOpt.OutroDur = Math.Max(0, Math.Min(10, v));
+                }); y += 30;
+            _outroCheck = OptCheck("আউট্রো কার্ড (শেষে)", 24, y,
+                _videoOpt.EffectiveOutro(spec), v => {
+                    _videoOpt.OutroSetting = v ? 1 : 2;
+                    if (v && _videoOpt.OutroDur <= 0.1) _videoOpt.OutroDur = 3.5;
                     UpdateTotalDuration();
-                };
-                _content.Controls.Add(_outroDurBox);
-                y += 40;
-            }
-            if (_type.Id == "video-wide") {
-                SmallLabel("লোয়ার থার্ডের সময় (ফুটেজ শুরুর পর থেকে সেকেন্ড)", 24, y); y += 24;
-                _content.Controls.Add(new Label { Text = "শুরু:",
-                    Location = new Point(24, y + 3), AutoSize = true });
-                _lowerStartBox = new TextBox { Location = new Point(80, y), Width = 60,
-                    Text = _videoOpt.LowerStart.ToString("0.###") };
-                _lowerStartBox.Leave += (s, e) => {
-                    double v; if (double.TryParse(_lowerStartBox.Text, out v))
-                        _videoOpt.LowerStart = Math.Max(0, v);
-                };
-                _content.Controls.Add(_lowerStartBox);
-                _content.Controls.Add(new Label { Text = "কতক্ষণ:",
-                    Location = new Point(160, y + 3), AutoSize = true });
-                _lowerDurBox = new TextBox { Location = new Point(228, y), Width = 60,
-                    Text = _videoOpt.LowerDur.ToString("0.###") };
-                _lowerDurBox.Leave += (s, e) => {
-                    double v; if (double.TryParse(_lowerDurBox.Text, out v))
-                        _videoOpt.LowerDur = Math.Max(1, v);
-                };
-                _content.Controls.Add(_lowerDurBox);
-                y += 40;
-            }
+                }); y += 32;
+            _content.Controls.Add(new Label { Text = "ইনট্রো:",
+                Location = new Point(24, y + 3), AutoSize = true });
+            _titleDurBox = new TextBox { Location = new Point(90, y), Width = 60,
+                Text = _videoOpt.TitleDur.ToString("0.###") };
+            _titleDurBox.Leave += (s, e) => {
+                double v; if (double.TryParse(_titleDurBox.Text, out v))
+                    _videoOpt.TitleDur = Math.Max(0, Math.Min(10, v));
+                UpdateTotalDuration();
+            };
+            _content.Controls.Add(_titleDurBox);
+            _content.Controls.Add(new Label { Text = "আউট্রো:",
+                Location = new Point(170, y + 3), AutoSize = true });
+            _outroDurBox = new TextBox { Location = new Point(232, y), Width = 60,
+                Text = _videoOpt.OutroDur.ToString("0.###") };
+            _outroDurBox.Leave += (s, e) => {
+                double v; if (double.TryParse(_outroDurBox.Text, out v))
+                    _videoOpt.OutroDur = Math.Max(0, Math.Min(10, v));
+                UpdateTotalDuration();
+            };
+            _content.Controls.Add(_outroDurBox);
+            y += 44;
 
             SmallLabel("এক্সপোর্ট", 24, y); y += 24;
             _content.Controls.Add(new Label { Text = "মান:",
@@ -669,6 +852,91 @@ namespace BanshkhaliJamaatStudio
             return y;
         }
 
+        SpeakerEntry SelectedSpeaker()
+        {
+            int i = _speakerList != null ? _speakerList.SelectedIndex : -1;
+            return i >= 0 && i < _speakers.Count ? _speakers[i] : null;
+        }
+        void RefreshSpeakerList(bool reselect)
+        {
+            if (_speakerList == null) return;
+            int sel = _speakerList.SelectedIndex;
+            _speakerList.Items.Clear();
+            for (int i = 0; i < _speakers.Count; i++) {
+                var sp = _speakers[i];
+                string nm = (sp.Name ?? "").Trim().Length > 0
+                    ? sp.Name.Trim() : "(নাম বসান)";
+                _speakerList.Items.Add((i + 1) + ". " + nm
+                    + "  —  " + FfmpegVideo.FormatClock(sp.Start)
+                    + " থেকে " + BengaliDate.Digits(sp.Duration.ToString("0.#"))
+                    + " সেকেন্ড");
+            }
+            if (_speakers.Count > 0)
+                _speakerList.SelectedIndex = Math.Max(0,
+                    Math.Min(reselect ? 0 : sel, _speakers.Count - 1));
+            if (_speakerWarn != null)
+                _speakerWarn.Text = SpeakerTiming.Validate(_speakers) ?? "";
+        }
+        void SyncSpeakerEditor()
+        {
+            var sp = SelectedSpeaker();
+            if (sp == null) return;
+            if (_speakerName != null && _speakerName.Text != (sp.Name ?? ""))
+                _speakerName.Text = sp.Name ?? "";
+            if (_speakerTitle != null && _speakerTitle.Text != (sp.Title ?? ""))
+                _speakerTitle.Text = sp.Title ?? "";
+            if (_speakerStart != null)
+                _speakerStart.Text = sp.Start.ToString("0.##");
+            if (_speakerDur != null)
+                _speakerDur.Text = sp.Duration.ToString("0.##");
+            if (_speakerWarn != null)
+                _speakerWarn.Text = SpeakerTiming.Validate(_speakers) ?? "";
+        }
+        void HarvestSpeakerTimes()
+        {
+            var sp = SelectedSpeaker(); if (sp == null) return;
+            double v;
+            if (double.TryParse(_speakerStart.Text, out v))
+                sp.Start = Math.Max(0, v);
+            if (double.TryParse(_speakerDur.Text, out v))
+                sp.Duration = Math.Max(1, v);
+            SpeakerTiming.SortByTime(_speakers);
+            RefreshSpeakerList(false);
+            _speakerList.SelectedIndex = _speakers.IndexOf(sp);
+            SyncSpeakerEditor(); RefreshPreview();
+        }
+        void AddSpeaker(bool samePerson)
+        {
+            var sel = SelectedSpeaker();
+            var sp = new SpeakerEntry();
+            if (samePerson && sel != null) {
+                sp.Name = sel.Name; sp.Title = sel.Title;
+                sp.PhotoPath = sel.PhotoPath;
+            }
+            sp.Start = Math.Round(MainPreviewTime(), 2);
+            if (_clips.Count == 0 && _speakers.Count > 0) {
+                double lastEnd = 0;
+                foreach (var e in _speakers) lastEnd = Math.Max(lastEnd, e.End);
+                sp.Start = Math.Round(lastEnd + 0.3, 2);
+            }
+            sp.Duration = SpeakerTiming.DefaultDuration(_speakers, sp.Name);
+            _speakers.Add(sp);
+            SpeakerTiming.SortByTime(_speakers);
+            RefreshSpeakerList(false);
+            _speakerList.SelectedIndex = _speakers.IndexOf(sp);
+            SyncSpeakerEditor(); RefreshPreview();
+        }
+        void RemoveSpeaker()
+        {
+            int i = _speakerList != null ? _speakerList.SelectedIndex : -1;
+            if (i < 0 || i >= _speakers.Count) return;
+            _speakers.RemoveAt(i);
+            if (_speakers.Count == 0)
+                _speakers.Add(new SpeakerEntry()); // keep one blank entry
+            RefreshSpeakerList(true);
+            SyncSpeakerEditor(); RefreshPreview();
+        }
+
         ClipItem SelectedClip()
         {
             int i = _clipList != null ? _clipList.SelectedIndex : -1;
@@ -695,8 +963,11 @@ namespace BanshkhaliJamaatStudio
             double main = 0;
             foreach (var c in _clips) main += c.EffectiveDuration;
             double total = main;
-            if (_type != null && VideoDesigns.Spec(_type.Id).TitleOutro)
-                total += _videoOpt.TitleDur + _videoOpt.OutroDur;
+            if (_type != null) {
+                var spec = VideoDesigns.Spec(_type.Id);
+                if (_videoOpt.EffectiveIntro(spec)) total += _videoOpt.TitleDur;
+                if (_videoOpt.EffectiveOutro(spec)) total += _videoOpt.OutroDur;
+            }
             _totalDurLabel.Text = _clips.Count == 0
                 ? "কোনো ক্লিপ যোগ করা হয়নি"
                 : "মোট দৈর্ঘ্য: " + FfmpegVideo.FormatClock(total)
@@ -829,10 +1100,14 @@ namespace BanshkhaliJamaatStudio
                 Width = 120, Height = 24, ForeColor = Renderer.Green2,
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold), Text = "০:০০ / ০:০০" };
             _previewPanel.Controls.Add(_previewTimeLabel);
-            var note = new Label { Location = new Point(8, 596), Width = 544, Height = 36,
+            _timingLabel = new Label { Location = new Point(8, 592), Width = 544,
+                Height = 22, ForeColor = Renderer.Green,
+                Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+                Text = "সময় অনুযায়ী: হেডলাইন ও নাম আসবে-যাবে, লোগো থাকবে পুরো ভিডিও।" };
+            _previewPanel.Controls.Add(_timingLabel);
+            var note = new Label { Location = new Point(8, 614), Width = 544, Height = 24,
                 ForeColor = Color.Gray, Font = new Font("Segoe UI", 9f),
-                Text = "প্রিভিউতে বেছে নেওয়া ক্লিপ চলবে, ডিজাইনসহ আনুমানিক দেখা যাবে। " +
-                       "কাটের জায়গা ধরতে টাইমলাইন টেনে \"প্রিভিউ থেকে শুরু/শেষ ধরুন\" চাপুন।" };
+                Text = "থামালে/টাইমলাইন টানলে ওই মুহূর্তে ডিজাইনে যা থাকবে তা দেখা যাবে (আনুমানিক)।" };
             _previewPanel.Controls.Add(note);
             _content.Controls.Add(_previewPanel);
             _previewTimer = new System.Windows.Forms.Timer { Interval = 250 };
@@ -861,7 +1136,12 @@ namespace BanshkhaliJamaatStudio
                     CallMethod(controls, "pause");
                 } catch { _wmpOk = false; }
             }
-            if (!_wmpOk) ExtractFramePreview();
+            if (!_wmpOk || !_previewPlaying) {
+                if (_wmpHost != null && !_previewPlaying)
+                    _wmpHost.Visible = false;
+                ExtractFramePreview();
+            }
+            _previewSignature = "";
             PreviewTick();
         }
         void EnsureWmp()
@@ -920,6 +1200,16 @@ namespace BanshkhaliJamaatStudio
                     CallMethod(controls, _previewPlaying ? "play" : "pause");
                 } catch { _wmpOk = false; }
             }
+            if (_previewPlaying) {
+                if (_wmpHost != null) _wmpHost.Visible = true;
+            } else {
+                // paused: show the design composite at this moment
+                if (_wmpHost != null) _wmpHost.Visible = false;
+                ExtractFramePreview();
+                _previewSignature = "";
+                RefreshPreview();
+            }
+            PreviewTick();
         }
         void SeekPreview(double pos)
         {
@@ -931,7 +1221,13 @@ namespace BanshkhaliJamaatStudio
                     SetProp(controls, "currentPosition", _previewPos);
                 } catch { _wmpOk = false; }
             }
-            if (!_wmpOk) ExtractFramePreview();
+            if (!_wmpOk || !_previewPlaying) {
+                if (_wmpHost != null && !_previewPlaying)
+                    _wmpHost.Visible = false;
+                ExtractFramePreview();
+                _previewSignature = "";
+                RefreshPreview();
+            }
             PreviewTick();
         }
         void PreviewTick()
@@ -958,6 +1254,20 @@ namespace BanshkhaliJamaatStudio
             if (_seekBar != null && !_seekDragging && clip.Duration > 0)
                 _seekBar.Value = Math.Max(0, Math.Min(1000,
                     (int)(_previewPos / clip.Duration * 1000)));
+            // timing approximation: label + design refresh when the
+            // on-screen element set changes at the playhead
+            double mainT = MainPreviewTime();
+            double quoteSec = VideoTiming.QuoteDuration(QuoteTextCurrent());
+            if (_timingLabel != null)
+                _timingLabel.Text = VideoTiming.VisibleLabel(_type.Id,
+                    _videoOpt, _speakers, quoteSec, mainT)
+                    + "  (" + FfmpegVideo.FormatClock(mainT) + ")";
+            string sig = VideoTiming.VisibleSignature(_type.Id, _videoOpt,
+                _speakers, quoteSec, mainT);
+            if (sig != _previewSignature) {
+                _previewSignature = sig;
+                RefreshPreview();
+            }
         }
         /* Frame-preview fallback: extract one small frame with FFmpeg
            (input seeking = fast even on long/large files) and composite
@@ -1036,6 +1346,11 @@ namespace BanshkhaliJamaatStudio
                 MessageBox.Show("ffmpeg.exe পাওয়া যায়নি — সফটওয়্যারের ফোল্ডারে থাকতে হবে।");
                 return;
             }
+            string speakerWarning = SpeakerTiming.Validate(_speakers);
+            if (speakerWarning != null && MessageBox.Show(speakerWarning
+                    + "\nতবুও এক্সপোর্ট করবেন?", "বক্তার নামের সময়",
+                    MessageBoxButtons.YesNo) != DialogResult.Yes)
+                return;
             using (var dlg = new SaveFileDialog {
                 Filter = "MP4 ভিডিও|*.mp4", InitialDirectory = SaveFolder(),
                 FileName = _type.Id + "-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".mp4"
@@ -1076,7 +1391,8 @@ namespace BanshkhaliJamaatStudio
                 string typeId = _type.Id;
                 var plan = new VideoExportPlan {
                     DesignId = typeId, OutputPath = output,
-                    Opt = CloneOptions(_videoOpt)
+                    Opt = CloneOptions(_videoOpt),
+                    Speakers = CloneSpeakers(_speakers)
                 };
                 foreach (var c in _clips) plan.Clips.Add(c.Clone());
                 double total = Math.Max(0.1, plan.TotalDuration);
@@ -1101,7 +1417,8 @@ namespace BanshkhaliJamaatStudio
                             string p = Path.Combine(layerDir, layer.Kind + ".png");
                             layer.Image.Save(p, System.Drawing.Imaging.ImageFormat.Png);
                             plan.Layers.Add(new LayerFile(layer.Kind, p, layer.X,
-                                layer.Y, layer.Image.Width, layer.Image.Height));
+                                layer.Y, layer.Image.Width, layer.Image.Height,
+                                layer.Start, layer.End));
                             layer.Image.Dispose();
                         }
                         if (session.Cancelled)
@@ -1209,7 +1526,11 @@ namespace BanshkhaliJamaatStudio
                 Fade = o.Fade, Animation = o.Animation, LogoOn = o.LogoOn,
                 LogoPos = o.LogoPos, LogoSize = o.LogoSize, Quality = o.Quality,
                 TitleDur = o.TitleDur, OutroDur = o.OutroDur,
-                LowerStart = o.LowerStart, LowerDur = o.LowerDur };
+                LowerStart = o.LowerStart, LowerDur = o.LowerDur,
+                TickerOn = o.TickerOn, LogoShine = o.LogoShine,
+                PersistentStrap = o.PersistentStrap,
+                IntroSetting = o.IntroSetting, OutroSetting = o.OutroSetting,
+                HeadlineDur = o.HeadlineDur, LocatorDur = o.LocatorDur };
         }
         void CancelExport()
         {

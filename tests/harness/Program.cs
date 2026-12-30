@@ -136,9 +136,9 @@ class Harness
         Check("sha256 verify reject", !UpdateCore.VerifySha256(f, "00" + sha.Substring(2)));
 
         // v0.2.0 catalog: 30 square designs + landscape thumb/title + video + notice
-        Check("version 0.6.0", AppInfo.Version == "0.6.0");
+        Check("version 0.7.0", AppInfo.Version == "0.7.0");
         Check("cache-bust url", UpdateCore.CacheBustUrl("https://x/update.json").StartsWith("https://x/update.json?t=") && UpdateCore.CacheBustUrl("https://x/u?a=1").Contains("&t="));
-        Check("catalog total 52", Catalog.Types.Length == 52);
+        Check("catalog total 51 (live removed)", Catalog.Types.Length == 51);
         int news=0, prog=0, card=0, thumb=0, video=0, notice=0;
         var ids = new HashSet<string>();
         bool defaultsOk = true;
@@ -149,9 +149,9 @@ class Harness
             else if (t.Group=="ভিডিও") video++; else if (t.Group=="বিজ্ঞপ্তি") notice++;
             foreach (var fd in t.Fields) if (fd.Key.Length==0 || fd.Label.Length==0) defaultsOk=false;
         }
-        Check("groups 10/10/7/5/12/8", news==10 && prog==10 && card==7 && thumb==5 && video==12 && notice==8);
+        Check("groups 10/10/7/5/11/8", news==10 && prog==10 && card==7 && thumb==5 && video==11 && notice==8);
         Check("30 square designs", news+prog+card+3 == 30);
-        Check("unique ids", ids.Count == 52);
+        Check("unique ids", ids.Count == 51);
         Check("field keys/labels present", defaultsOk);
         Check("thumbnails 4 sizes present", ids.Contains("thumbnail") && ids.Contains("thumbnail-square")
             && ids.Contains("thumbnail-portrait") && ids.Contains("thumbnail-reels"));
@@ -201,8 +201,8 @@ class Harness
             if (fd.Hint == null || fd.Hint.Length == 0) allMeta = false;
         }
         Check("all fields have limit+hint or date", allMeta);
-        Check("date picker fields present (news20+cards3+video12+notices8)",
-            dateFields == 43);
+        Check("date picker fields present (news20+cards3+video11+notices8)",
+            dateFields == 42);
         int hLimit = 0, nameLimit = 0, chipLimit = 0, bodyLimit = 0, thumbLimit = 0;
         foreach (var fd in Catalog.ById("news").Fields) {
             if (fd.Key == "h1") hLimit = fd.MaxLen;
@@ -239,7 +239,7 @@ class Harness
 
 
         // ---- v0.4.0 video overhaul ----
-        Check("12 video designs", VideoDesigns.Specs.Length == 12);
+        Check("11 video designs (live removed)", VideoDesigns.Specs.Length == 11);
         Check("wide spec 1920x1080 title/outro",
             VideoDesigns.Spec("video-wide").W == 1920
             && VideoDesigns.Spec("video-wide").TitleOutro);
@@ -256,9 +256,8 @@ class Harness
         var plan = new VideoExportPlan { DesignId = "video-wide",
             OutputPath = "out.mp4" };
         plan.Clips.Add(clipA); plan.Clips.Add(clipB);
-        plan.Layers.Add(new LayerFile("lower", "lower.png", 90, 780, 860, 172));
-        plan.Layers.Add(new LayerFile("lowerline", "line.png", 90, 780, 14, 172));
-        plan.Layers.Add(new LayerFile("chip", "chip.png", 36, 36, 420, 70));
+        plan.Layers.Add(new LayerFile("speaker0", "speaker0.png", 0, 830, 1180, 128, 1, 7));
+        plan.Layers.Add(new LayerFile("chip", "chip.png", 36, 36, 420, 70, 0, 4.5));
         plan.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
         plan.Layers.Add(new LayerFile("title", "title.png", 0, 0, 1920, 1080));
         plan.Layers.Add(new LayerFile("titlelogo", "tlogo.png", 780, 150, 360, 360));
@@ -271,26 +270,37 @@ class Harness
             && xargs.Contains("-ss 1 -t 7"));
         Check("silent clip anullsrc", xargs.Contains("anullsrc"));
         Check("rotate transpose", xargs.Contains("transpose=1"));
-        Check("logo flip expression", xargs.Contains("abs(cos(PI*(mod(t\\,9)-8.1)/0.9))"));
-        Check("logo shine geq + enable", xargs.Contains("geq=")
-            && xargs.Contains("between(mod(t\\,9)\\,7.2\\,8.3)"));
-        Check("lower third slide + enable window",
+        Check("logo bug static after build-in (shine/flip default off)",
+            !xargs.Contains("mod(t\\,30)") && !xargs.Contains("mod(t\\,9)")
+            && xargs.Contains("fade=t=in:st=0:d=0.5:alpha=1"));
+        Check("speaker slide + enable window 1-7",
             xargs.Contains("between(t\\,1\\,7)"));
+        Check("chip locator window 0-4.5",
+            xargs.Contains("between(t\\,0\\,4.5)"));
         Check("progress pipe", xargs.Contains("-progress pipe:1"));
-        Check("total duration title+main+outro",
-            Math.Abs(plan.TotalDuration - 22) < 0.01);
+        Check("total duration intro3+main+outro3.5",
+            Math.Abs(plan.TotalDuration - 23.5) < 0.01);
         var plan2 = new VideoExportPlan { DesignId = "video-wide-news",
             OutputPath = "n.mp4" };
         plan2.Clips.Add(new ClipItem { Path = "c.mp4", Duration = 30, HasAudio = true });
-        plan2.Layers.Add(new LayerFile("panel", "panel.png", 0, 870, 1920, 210));
-        plan2.Layers.Add(new LayerFile("ticker", "ticker.png", 0, 994, 2400, 86));
+        plan2.Layers.Add(new LayerFile("panel", "panel.png", 0, 650, 1920, 366, 0.5, 6));
+        plan2.Layers.Add(new LayerFile("tickerbar", "tickerbar.png", 0, 1016, 1920, 64));
+        plan2.Layers.Add(new LayerFile("ticker", "ticker.png", 300, 1016, 2400, 64));
         plan2.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
         string nargs = FfmpegVideo.BuildExport(plan2);
-        Check("ticker scroll expression", nargs.Contains("-mod(t*150"));
-        Check("panel rise animation", nargs.Contains("pow(1-min(max(t/0.7"));
+        Check("ticker default OFF (not rendered)", !nargs.Contains("-mod(t*150"));
+        Check("headline panel window 0.5-6 + exit",
+            nargs.Contains("between(t\\,0.5\\,6)")
+            && nargs.Contains("fade=t=out:st=5.5:d=0.5:alpha=1"));
+        plan2.Opt.TickerOn = true;
+        Check("ticker scroll when enabled",
+            FfmpegVideo.BuildExport(plan2).Contains("-mod(t*150"));
+        plan2.Opt.TickerOn = false;
         plan2.Opt.Animation = false;
-        Check("animation off = static overlay",
-            !FfmpegVideo.BuildExport(plan2).Contains("abs(cos"));
+        string noAnim = FfmpegVideo.BuildExport(plan2);
+        Check("animation off = static but timing window stays",
+            !noAnim.Contains("abs(cos")
+            && noAnim.Contains("between(t\\,0.5\\,6)"));
         // progress / ETA parse
         var st = new FfmpegVideo.ProgressState();
         FfmpegVideo.ParseProgressLine("out_time_ms=5000000", st);
@@ -588,28 +598,227 @@ class Harness
         Check("error log written",
             File.ReadAllText(ErrorLog.LogPath(sdir)).Contains("পরীক্ষা ত্রুটি"));
 
+
+        // ================= v0.7.0 video timing system =================
+        // live design removed; old live project maps to nearest design
+        bool liveInCatalog = false, liveInSpecs = false;
+        foreach (var t in Catalog.Types) if (t.Id == "video-live") liveInCatalog = true;
+        foreach (var sp2 in VideoDesigns.Specs) if (sp2.Id == "video-live") liveInSpecs = true;
+        Check("live design removed from catalogue+specs",
+            !liveInCatalog && !liveInSpecs && !VideoDesigns.IsVideo("video-live"));
+        Check("old live project maps to video-wide",
+            Catalog.MapOldId("video-live") == "video-wide"
+            && Catalog.ById("video-live").Id == "video-wide"
+            && VideoDesigns.Spec("video-live").Id == "video-wide");
+
+        // defaults: ticker off, logo shine off, intro 3 / outro 3.5
+        var defOpt = new VideoOptionsData();
+        Check("ticker+shine+strap default off",
+            !defOpt.TickerOn && !defOpt.LogoShine && !defOpt.PersistentStrap);
+        Check("intro 3s outro 3.5s defaults",
+            defOpt.TitleDur == 3 && defOpt.OutroDur == 3.5
+            && defOpt.HeadlineDur == 5.5 && defOpt.LocatorDur == 4.5);
+        // old partial options JSON: new members missing -> defaults, no crash
+        string optPath = Path.Combine(dir, "oldopt.bjstudio");
+        File.WriteAllText(optPath,
+            "{\"Type\":\"video-wide-news\",\"VideoOptions\":{\"Quality\":2}}");
+        var oldOptProj = JsonStore.Load<ProjectData>(optPath);
+        oldOptProj.Normalize();
+        Check("old options coalesce to timing defaults",
+            oldOptProj.VideoOptions.Quality == 2
+            && !oldOptProj.VideoOptions.TickerOn
+            && oldOptProj.VideoOptions.HeadlineDur == 5.5);
+
+        // element windows (blueprint table)
+        double ws, we;
+        VideoTiming.WindowFor("video-square-news", "panel", defOpt, 6, out ws, out we);
+        Check("headline panel 0.5-6s", ws == 0.5 && we == 6);
+        VideoTiming.WindowFor("video-square", "panel", defOpt, 5.4, out ws, out we);
+        Check("quote panel 0.5 + word-count duration",
+            ws == 0.5 && Math.Abs(we - 5.9) < 0.01);
+        VideoTiming.WindowFor("video-wide", "chip", defOpt, 6, out ws, out we);
+        Check("locator chip 0-4.5s", ws == 0 && we == 4.5);
+        VideoTiming.WindowFor("video-wide", "logo", defOpt, 6, out ws, out we);
+        Check("logo bug whole video", ws == 0 && we < 0);
+        VideoTiming.WindowFor("video-press", "backdrop", defOpt, 6, out ws, out we);
+        Check("press backdrop whole video", we < 0);
+        var strapOpt = new VideoOptionsData { PersistentStrap = true };
+        VideoTiming.WindowFor("video-square-news", "panel", strapOpt, 6, out ws, out we);
+        Check("persistent strap opt-in whole video", we < 0);
+        Check("quote duration formula min4 words*0.45 cap12",
+            VideoTiming.QuoteDuration("এক দুই") == 4
+            && Math.Abs(VideoTiming.QuoteDuration(
+                "এক দুই তিন চার পাঁচ ছয় সাত আট নয় দশ") - 4.5) < 0.01
+            && VideoTiming.QuoteDuration(
+                string.Join(" ", System.Linq.Enumerable.Repeat("শব্দ", 40))) == 12);
+
+        // intro/outro optional per design
+        var squareSpec = VideoDesigns.Spec("video-square");
+        var wideSpec = VideoDesigns.Spec("video-wide");
+        Check("intro/outro default on wide+intro only",
+            defOpt.EffectiveIntro(wideSpec) && defOpt.EffectiveOutro(wideSpec)
+            && !defOpt.EffectiveIntro(squareSpec));
+        var introOpt = new VideoOptionsData { IntroSetting = 1, OutroSetting = 1 };
+        Check("intro/outro can enable on square",
+            introOpt.EffectiveIntro(squareSpec) && introOpt.EffectiveOutro(squareSpec));
+        var noCardOpt = new VideoOptionsData { IntroSetting = 2, OutroSetting = 2 };
+        Check("intro/outro can disable on wide",
+            !noCardOpt.EffectiveIntro(wideSpec) && !noCardOpt.EffectiveOutro(wideSpec));
+
+        // logo shine/flip: 30s cycle only when toggled on
+        var shinePlan = new VideoExportPlan { DesignId = "video-wide",
+            OutputPath = "s.mp4" };
+        shinePlan.Clips.Add(new ClipItem { Path = "c.mp4", Duration = 90, HasAudio = true });
+        shinePlan.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
+        shinePlan.Opt.LogoShine = true;
+        string shineArgs = FfmpegVideo.BuildExport(shinePlan);
+        Check("logo flip+shine 30s cycle when enabled",
+            shineArgs.Contains("mod(t\\,30)")
+            && shineArgs.Contains("between(mod(t\\,30)\\,27.5\\,28.6)")
+            && !shineArgs.Contains("mod(t\\,9)"));
+        shinePlan.Opt.Animation = false;
+        Check("animation off kills shine too",
+            !FfmpegVideo.BuildExport(shinePlan).Contains("geq="));
+
+        // multi-speaker validation / sort / defaults
+        var speakers = new List<SpeakerEntry> {
+            new SpeakerEntry { Name = "দ্বিতীয় বক্তা", Title = "সেক্রেটারি",
+                Start = 20, Duration = 6 },
+            new SpeakerEntry { Name = "প্রথম বক্তা", Title = "আমীর",
+                Start = 1, Duration = 6 } };
+        Check("speakers no overlap = no warning",
+            SpeakerTiming.Validate(speakers) == null);
+        SpeakerTiming.SortByTime(speakers);
+        Check("speakers sort by time", speakers[0].Name == "প্রথম বক্তা");
+        var overlap = new List<SpeakerEntry> {
+            new SpeakerEntry { Name = "ক", Start = 1, Duration = 6 },
+            new SpeakerEntry { Name = "খ", Start = 5, Duration = 6 } };
+        string overlapWarn = SpeakerTiming.Validate(overlap);
+        Check("overlap Bengali warning",
+            overlapWarn != null && overlapWarn.Contains("একসঙ্গে উঠছে"));
+        var tightGap = new List<SpeakerEntry> {
+            new SpeakerEntry { Name = "ক", Start = 1, Duration = 6 },
+            new SpeakerEntry { Name = "খ", Start = 7.1, Duration = 6 } };
+        Check("gap under 0.3s warned", SpeakerTiming.Validate(tightGap) != null);
+        var longName = new List<SpeakerEntry> {
+            new SpeakerEntry { Name = "ক", Start = 1, Duration = 14 } };
+        string longWarn = SpeakerTiming.Validate(longName);
+        Check("name over 10s warned",
+            longWarn != null && longWarn.Contains("১০ সেকেন্ডের বেশি"));
+        Check("return speaker default 4.5s, new speaker 6s",
+            SpeakerTiming.DefaultDuration(speakers, "প্রথম বক্তা") == 4.5
+            && SpeakerTiming.DefaultDuration(speakers, "নতুন বক্তা") == 6);
+
+        // multi-speaker export filtergraph windows
+        var msPlan = new VideoExportPlan { DesignId = "video-wide",
+            OutputPath = "ms.mp4", Speakers = speakers };
+        msPlan.Clips.Add(new ClipItem { Path = "c.mp4", Duration = 40, HasAudio = true });
+        msPlan.Layers.Add(new LayerFile("speaker0", "sp0.png", 0, 830, 1180, 128, 1, 7));
+        msPlan.Layers.Add(new LayerFile("speaker1", "sp1.png", 0, 830, 1180, 128, 20, 26));
+        msPlan.Layers.Add(new LayerFile("logo", "logo.png", 1740, 30, 150, 150));
+        string msArgs = FfmpegVideo.BuildExport(msPlan);
+        Check("two speaker windows in filtergraph",
+            msArgs.Contains("between(t\\,1\\,7)")
+            && msArgs.Contains("between(t\\,20\\,26)")
+            && msArgs.Contains("sp0.png") && msArgs.Contains("sp1.png"));
+        msPlan.Opt.Animation = false;
+        string msNoAnim = FfmpegVideo.BuildExport(msPlan);
+        Check("speaker timing kept with animation off",
+            msNoAnim.Contains("between(t\\,1\\,7)")
+            && msNoAnim.Contains("between(t\\,20\\,26)"));
+
+        // preview visibility at playhead
+        string sigEarly = VideoTiming.VisibleSignature("video-square-news",
+            defOpt, speakers, 6, 2);
+        string sigLate = VideoTiming.VisibleSignature("video-square-news",
+            defOpt, speakers, 6, 12);
+        string sigSecond = VideoTiming.VisibleSignature("video-square-news",
+            defOpt, speakers, 6, 22);
+        Check("preview elements appear/disappear per playhead",
+            sigEarly.Contains("panel") && sigEarly.Contains("speaker0")
+            && !sigLate.Contains("panel") && !sigLate.Contains("speaker")
+            && sigLate.Contains("logo")
+            && sigSecond.Contains("speaker1") && !sigSecond.Contains("panel"));
+        Check("preview label Bengali",
+            VideoTiming.VisibleLabel("video-square-news", defOpt, speakers, 6, 22)
+                .Contains("বক্তার নাম: দ্বিতীয় বক্তা"));
+
+        // old project: name/title fields -> first speaker, live -> wide
+        var oldLive = new ProjectData { Type = "video-live", Module = "video" };
+        oldLive.Fields["programme"] = "পথসভা";
+        oldLive.Fields["name"] = "আগের বক্তা";
+        oldLive.Fields["title"] = "আমীর";
+        oldLive.VideoOptions = new VideoOptionsData { LowerStart = 2, LowerDur = 5 };
+        string oldLivePath = Path.Combine(dir, "oldlive.bjstudio");
+        JsonStore.Save(oldLivePath, oldLive);
+        var oldLiveLoaded = JsonStore.Load<ProjectData>(oldLivePath);
+        var mappedSpeakers = oldLiveLoaded.EnsureSpeakers();
+        Check("old project opens: live->wide, name->first speaker window",
+            Catalog.ById(oldLiveLoaded.Type).Id == "video-wide"
+            && mappedSpeakers.Count == 1
+            && mappedSpeakers[0].Name == "আগের বক্তা"
+            && mappedSpeakers[0].Title == "আমীর"
+            && mappedSpeakers[0].Start == 2 && mappedSpeakers[0].Duration == 5);
+        // speakers roundtrip in project file
+        var spProj = new ProjectData { Type = "video-wide", Module = "video" };
+        spProj.Speakers = speakers;
+        spProj.VideoOptions = new VideoOptionsData { TickerOn = true, LogoShine = true };
+        string spPath = Path.Combine(dir, "speakers.bjstudio");
+        JsonStore.Save(spPath, spProj);
+        var spLoaded = JsonStore.Load<ProjectData>(spPath);
+        spLoaded.Normalize();
+        Check("speakers+timing options roundtrip",
+            spLoaded.Speakers != null && spLoaded.Speakers.Count == 2
+            && spLoaded.Speakers[1].Start == 20
+            && spLoaded.VideoOptions.TickerOn && spLoaded.VideoOptions.LogoShine);
+        // corrupt speaker members coalesce
+        string badSpPath = Path.Combine(dir, "badspeakers.bjstudio");
+        File.WriteAllText(badSpPath,
+            "{\"Type\":\"video-wide\",\"Speakers\":[null,{\"Name\":null,\"Start\":-3,\"Duration\":0}]}");
+        var badSp = JsonStore.Load<ProjectData>(badSpPath);
+        badSp.Normalize();
+        Check("corrupt speaker members coalesced",
+            badSp.Speakers.Count == 1 && badSp.Speakers[0].Name == ""
+            && badSp.Speakers[0].Start == 0 && badSp.Speakers[0].Duration == 6);
+
+
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {
             // args: --export-test <design> <layerDir> <output> <clip1> [clip2 ...]
             // clip spec: path|duration|audio|trimStart|trimEnd|mute|rotate
             var tp = new VideoExportPlan { DesignId = args[1], OutputPath = args[3] };
             tp.Opt.Quality = 0;
+            if (Environment.GetEnvironmentVariable("BJ_TICKER") == "1")
+                tp.Opt.TickerOn = true;
+            if (Environment.GetEnvironmentVariable("BJ_SHINE") == "1")
+                tp.Opt.LogoShine = true;
+            if (Environment.GetEnvironmentVariable("BJ_NOANIM") == "1")
+                tp.Opt.Animation = false;
             string layerDir = args[2];
-            foreach (string kind in VideoDesigns.Spec(args[1]).Layers) {
+            var kinds = new List<string>();
+            string listPath = Path.Combine(layerDir, "layers.txt");
+            if (File.Exists(listPath))
+                foreach (string k in File.ReadAllLines(listPath))
+                    if (k.Trim().Length > 0) kinds.Add(k.Trim());
+            else {
+                kinds.AddRange(VideoDesigns.Spec(args[1]).Layers);
+                if (tp.Opt.EffectiveIntro(VideoDesigns.Spec(args[1])))
+                    { kinds.Add("title"); kinds.Add("titlelogo"); }
+                if (tp.Opt.EffectiveOutro(VideoDesigns.Spec(args[1])))
+                    { kinds.Add("outro"); kinds.Add("outrologo"); }
+            }
+            foreach (string kind in kinds) {
                 string lp = Path.Combine(layerDir, kind + ".png");
                 string meta = File.ReadAllText(Path.Combine(layerDir, kind + ".txt"));
                 var parts = meta.Split(',');
+                double lst = parts.Length > 4 ? double.Parse(parts[4],
+                    System.Globalization.CultureInfo.InvariantCulture) : 0;
+                double len2 = parts.Length > 5 ? double.Parse(parts[5],
+                    System.Globalization.CultureInfo.InvariantCulture) : -1;
                 tp.Layers.Add(new LayerFile(kind, lp, int.Parse(parts[0]),
-                    int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3])));
+                    int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3]),
+                    lst, len2));
             }
-            if (VideoDesigns.Spec(args[1]).TitleOutro)
-                foreach (string kind in new[] { "title", "titlelogo", "outro", "outrologo" }) {
-                    string lp = Path.Combine(layerDir, kind + ".png");
-                    string meta = File.ReadAllText(Path.Combine(layerDir, kind + ".txt"));
-                    var parts = meta.Split(',');
-                    tp.Layers.Add(new LayerFile(kind, lp, int.Parse(parts[0]),
-                        int.Parse(parts[1]), int.Parse(parts[2]), int.Parse(parts[3])));
-                }
             for (int i = 4; i < args.Length; i++) {
                 var p = args[i].Split('|');
                 tp.Clips.Add(new ClipItem { Path = p[0],
