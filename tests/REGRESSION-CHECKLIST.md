@@ -152,3 +152,9 @@ User test steps:
 - [x] Real export video-wide-news ticker+flip 14.0s 1920x1080 bt709, wall 21.6s on VM (0.65x realtime; audit v0.9.0 wide 0.48x), loudness -14.56 LUFS, ticker non-blank frame t=12s
 
 - [x] v0.9.2 audit phase 3: harness 261/261 PASS, build 0 warnings, exe+ffmpeg PE32 x86, real exports all 11 video designs + press ticker + vertical blur-fill (16s main, wide/intro 20.7s with 2.2+2.5 cards), proof files/video-pro-proof.jpg. Loudness wide -15.6 LUFS integrated incl. silent clip+cards (main-segment loudnorm+limiter kept).
+
+## v0.9.3 audit-fix phase 4 (design diversity)
+- [x] Harness 272/272 PASS (20 distinct layouts, programme তারিখ/সময়/স্থান fields with blank time default, kicker dedupe, gold-dark contrast >=4.5, thumbnail placeholder clear, old programme project opens)
+- [x] Build 0 warnings/errors, exe+ffmpeg PE32 x86
+- [x] Real FFmpeg export video-wide 1920x1080 H.264+AAC 14.7s (tests/output-v093/, intro+main frames)
+- [x] All-51 design proof sheet + stress sheet (PIL mirror, files/design-diversity-proof.jpg) visually inspected; mirror-found overlaps fixed in C# (greetings photo name squeeze, iftar rows, thumbnail/rally placeholder, wide strap vs speaker, song org, intro duplicate bug)

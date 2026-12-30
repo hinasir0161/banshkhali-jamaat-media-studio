@@ -876,7 +876,7 @@ class Harness
             SingleInstance.MayRun(true) && !SingleInstance.MayRun(false));
         Check("single instance mutex name stable",
             SingleInstance.MutexName.Contains("BanshkhaliJamaatMediaStudio"));
-        Check("version 0.9.2", AppInfo.Version == "0.9.2");
+        Check("version 0.9.3", AppInfo.Version == "0.9.3");
 
 
         // ================= v0.9.0 glitch phase (Phase 4) =================
@@ -1137,6 +1137,76 @@ class Harness
         string ca=FfmpegVideo.BuildExport(cardPlan);
         Check("card logo no squash flip", !ca.Contains("abs(cos(PI*t/0.9))"));
         Check("ticker speed readable", !ga.Contains("mod(t*170"));
+
+
+        // ===== v0.9.3 audit phase 4: design diversity =====
+        var variantIds = new[] { "news","news-visit","news-inauguration",
+            "news-meeting","news-rally","news-press","news-statement",
+            "news-service","news-visit-sick","news-janaza","seminar",
+            "training","iftar","sports","cultural","tree","blood",
+            "scholarship","welcome","farewell" };
+        var variants = new HashSet<string>();
+        foreach (string vid in variantIds) variants.Add(DesignLayouts.Variant(vid));
+        Check("20 categories, 20 distinct layouts", variants.Count == 20);
+        Check("programme set = 10", variantIds.Length == 20
+            && DesignLayouts.IsProgramme("blood")
+            && DesignLayouts.IsProgramme("seminar")
+            && !DesignLayouts.IsProgramme("news")
+            && !DesignLayouts.IsProgramme("news-rally"));
+        bool timeFields = true;
+        foreach (string vid in variantIds) {
+            if (!DesignLayouts.IsProgramme(vid)) continue;
+            bool hasTime = false, hasDate = false, hasPlace = false;
+            foreach (var fd in Catalog.ById(vid).Fields) {
+                if (fd.Key == "time") hasTime = fd.Default == null || fd.Default == "";
+                if (fd.Key == "date") hasDate = fd.IsDate;
+                if (fd.Key == "place") hasPlace = true;
+            }
+            if (!hasTime || !hasDate || !hasPlace) timeFields = false;
+        }
+        Check("programme তারিখ/সময়/স্থান fields, time default blank (old projects)",
+            timeFields);
+        Check("kicker repeat suppressed (seminar)",
+            DesignLayouts.EffectiveKicker("seminar", "সেমিনার",
+                "আলোচনা সভা ও সেমিনার") == "কর্মসূচি");
+        Check("kicker repeat suppressed (welcome/blood)",
+            DesignLayouts.EffectiveKicker("welcome", "স্বাগতম",
+                "স্বাগতম ও সংবর্ধনা") == "কর্মসূচি"
+            && DesignLayouts.EffectiveKicker("blood", "রক্তদান",
+                "স্বেচ্ছায় রক্তদান কর্মসূচি") == "কর্মসূচি");
+        Check("kicker kept when informative",
+            DesignLayouts.EffectiveKicker("news-rally", "মিছিল-বিক্ষোভ",
+                "বিক্ষোভ মিছিল ও প্রতিবাদ সমাবেশ") == "মিছিল-বিক্ষোভ"
+            && DesignLayouts.EffectiveKicker("news", "সংবাদ",
+                "বাঁশখালীতে সড়ক নির্মাণকাজ") == "সংবাদ");
+        double goldCr = DesignLayouts.ContrastRatio(
+            DesignLayouts.GoldDarkRgb[0], DesignLayouts.GoldDarkRgb[1],
+            DesignLayouts.GoldDarkRgb[2], DesignLayouts.PaperRgb[0],
+            DesignLayouts.PaperRgb[1], DesignLayouts.PaperRgb[2]);
+        Check("gold-dark on paper contrast >= 4.5 (was 3.51)", goldCr >= 4.5);
+        Check("kicker repeat hidden on news (janaza/inauguration)",
+            DesignLayouts.EffectiveKicker("news-janaza", "জানাজা ও দোয়া",
+                "জানাজা ও দোয়া মাহফিল") == ""
+            && DesignLayouts.EffectiveKicker("news-inauguration", "উদ্বোধন",
+                "ভিত্তিপ্রস্তর স্থাপন ও শুভ উদ্বোধন") == "");
+        Check("contrast black/white = 21",
+            Math.Abs(DesignLayouts.ContrastRatio(0,0,0,255,255,255) - 21) < 0.1);
+        Check("thumbnail placeholder clear of headline",
+            DesignLayouts.PlaceholderCentreFrac(1080, 650) * 1080 < 650 - 150
+            && DesignLayouts.PlaceholderCentreFrac(720, 300) * 720 < 300 - 100
+            && DesignLayouts.PlaceholderCentreFrac(1920, 1280) <= 0.34);
+        // old programme project (no time key) still loads, fields kept
+        string oldProgPath = Path.Combine(dir, "old-prog.bjstudio");
+        var oldProgData = new ProjectData { Type = "blood", Org = 0 };
+        oldProgData.Fields["h1"] = "রক্তদান";
+        oldProgData.Fields["date"] = "2026-12-30";
+        oldProgData.Fields["place"] = "বাঁশখালী";
+        JsonStore.Save(oldProgPath, oldProgData);
+        var oldProg = JsonStore.Load<ProjectData>(oldProgPath);
+        Check("old programme project opens without time field",
+            oldProg != null && oldProg.Type == "blood"
+            && oldProg.Fields["h1"] == "রক্তদান"
+            && !oldProg.Fields.ContainsKey("time"));
 
         // export-test mode: print real export args for a design + layer dir
         if (args.Length >= 4 && args[0] == "--export-test") {

@@ -6,6 +6,25 @@ style (deep green / paper / muted gold identity), for three organisations:
 বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী পৌরসভা / বাংলাদেশ জামায়াতে ইসলামী, বাঁশখালী /
 যুব বিভাগ, বাঁশখালী পৌরসভা.
 
+Version 0.9.3 (Audit-fix Phase 4 — design diversity/professionalism):
+the 20 news/programme cards are no longer one template with a swapped
+kicker — each category has its own composition inside the green/paper/
+gold identity (rally full-bleed overlay, statement text-first with
+portrait column, press strap, meeting/seminar agenda rows, training
+side-label rail, iftar arched photo, sports diagonal accent, blood
+red rail, scholarship gold frame, janaza mourning ribbon, …).
+Programme cards carry structured তারিখ/সময়/স্থান rows (new সময় field,
+blank by default so old projects gain no sample text); kicker never
+repeats the headline; org/date printed once; gold-dark on paper
+contrast fixed 3.51:1 -> 5.2:1. Greetings card rebuilt without
+clip-art (arch line-work + geometric ornament, org once, no footer
+over art); congratulations/invitation/committee/quote/notice canvas
+balance fixed (rows spread, signature follows body, leader dots);
+thumbnail no-photo placeholder can no longer collide with the
+headline (placeholder raised + headline panel); video-intro static
+preview shows its title card and video-wide preview shows the
+programme strap (export layers unchanged). Old projects open.
+
 Version 0.9.2 (Audit-fix Phase 3 — video professionalism):
 press briefing rebuilt full-frame (no fake backdrop), broadcast-proportioned
 inset speaker bar with shadow, smaller logo bug by default, intro/outro

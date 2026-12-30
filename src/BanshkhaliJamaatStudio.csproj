@@ -9,7 +9,7 @@
     <LangVersion>7.3</LangVersion>
     <Deterministic>true</Deterministic>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
-    <Version>0.9.2</Version>
+    <Version>0.9.3</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Product>Banshkhali Jamaat Media Studio</Product>

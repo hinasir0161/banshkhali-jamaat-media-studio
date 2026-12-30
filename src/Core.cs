@@ -34,7 +34,7 @@ namespace BanshkhaliJamaatStudio
                         return s;
                 }
             } catch { }
-            return "0.9.2";
+            return "0.9.3";
         }
         public const string ExeName = "Banshkhali Jamaat Media Studio.exe";
         /* Update hosting placeholder: repo hinasir0161/banshkhali-jamaat-media-studio
@@ -827,9 +827,102 @@ namespace BanshkhaliJamaatStudio
         { Id = id; Name = name; Module = module; Group = group; Fields = f; }
     }
 
+
+    /* v0.9.3 design-diversity metadata (audit phase 4). Pure logic,
+       headless-testable: every news/programme category owns a distinct
+       layout treatment inside the green/paper/gold identity; kicker
+       text never repeats the headline; the gold-on-paper pairing
+       meets WCAG AA contrast. Renderer geometry keys off Variant(). */
+    public static class DesignLayouts
+    {
+        public static string Variant(string id)
+        {
+            switch (id) {
+                case "news": return "editorial";          // photo top, paper, left grid
+                case "news-visit": return "dark-seamless"; // photo melts into dark panel
+                case "news-inauguration": return "ceremonial"; // centred, double gold rule
+                case "news-meeting": return "info-strip";  // paper + structured info band
+                case "news-rally": return "full-bleed";    // dramatic overlay headline
+                case "news-press": return "press-strap";   // strap band over photo foot
+                case "news-statement": return "statement"; // text-first, portrait column
+                case "news-service": return "framed-rail"; // inset framed photo, green rail
+                case "news-visit-sick": return "soft";     // quiet paper, serif headline
+                case "news-janaza": return "mourning";     // B/W, centred, ribbon
+                case "seminar": return "agenda";           // agenda rows তারিখ/সময়/স্থান
+                case "training": return "side-label";      // dark, vertical side label
+                case "iftar": return "arch";               // arched photo, centred, evening
+                case "sports": return "dynamic";           // tall photo, diagonal accent
+                case "cultural": return "serif-frame";     // dark, gold inset frame, serif
+                case "tree": return "green-band";          // paper, green info band
+                case "blood": return "red-rail";           // white, red rail, info rows
+                case "scholarship": return "gold-frame";   // ceremonial gold frame
+                case "welcome": return "centre-dark";      // centred welcome, name-led
+                case "farewell": return "serif-centre";    // muted serif farewell
+                default: return "editorial";
+            }
+        }
+        public static bool IsProgramme(string id)
+        {
+            switch (id) {
+                case "seminar": case "training": case "iftar": case "sports":
+                case "cultural": case "tree": case "blood":
+                case "scholarship": case "welcome": case "farewell":
+                    return true;
+                default: return false;
+            }
+        }
+        /* Kicker must add information: when it merely repeats a word
+           already in the headline (সেমিনার/সেমিনার, স্বাগতম/স্বাগতম ও
+           সংবর্ধনা), fall back to the group label instead. */
+        public static string EffectiveKicker(string id, string kicker,
+            string headlineJoined)
+        {
+            string k = (kicker ?? "").Trim();
+            if (k.Length == 0) return k;
+            string h = headlineJoined ?? "";
+            if (h.IndexOf(k, StringComparison.Ordinal) >= 0)
+                return IsProgramme(id) ? "কর্মসূচি" : ""; // news: hide rather than generic label
+            return k;
+        }
+        /* WCAG contrast ratio between two sRGB colours. */
+        public static double ContrastRatio(int r1, int g1, int b1,
+            int r2, int g2, int b2)
+        {
+            double l1 = Luminance(r1, g1, b1), l2 = Luminance(r2, g2, b2);
+            double hi = Math.Max(l1, l2), lo = Math.Min(l1, l2);
+            return (hi + 0.05) / (lo + 0.05);
+        }
+        static double Luminance(int r, int g, int b)
+        {
+            return 0.2126 * Lin(r) + 0.7152 * Lin(g) + 0.0722 * Lin(b);
+        }
+        static double Lin(int v)
+        {
+            double c = v / 255.0;
+            return c <= 0.03928 ? c / 12.92
+                : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+        /* Gold-dark on paper: was #A07C3E = 3.51:1 (audit Major).
+           #826028 measures >5:1 — AA for the 27px semibold kicker. */
+        public static readonly int[] GoldDarkRgb = { 130, 96, 40 };
+        public static readonly int[] PaperRgb = { 247, 244, 236 };
+        /* Thumbnail placeholder (camera icon + label) must sit clear
+           of the headline block: returns the placeholder centre as a
+           fraction of canvas height for a given headline top. */
+        public static double PlaceholderCentreFrac(int h, double headlineTop)
+        {
+            // keep icon+label (~0.30*min(w,h) tall) above headlineTop
+            double frac = (headlineTop - 250) / Math.Max(1, h);
+            if (frac > 0.34) frac = 0.34;
+            if (frac < 0.20) frac = 0.20;
+            return frac;
+        }
+    }
+
     public static class Catalog
     {
-        static FieldDef[] NewsFields(string kicker, string h1, string h2, string sub, string h3 = null)
+        static FieldDef[] NewsFields(string kicker, string h1, string h2, string sub, string h3 = null,
+            bool programme = false)
         {
             var list = new List<FieldDef> {
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
@@ -838,6 +931,10 @@ namespace BanshkhaliJamaatStudio
                 new FieldDef("h1", "শিরোনাম লাইন ১", h1),
                 new FieldDef("h2", "শিরোনাম লাইন ২", h2) };
             if (h3 != null) list.Add(new FieldDef("h3", "শিরোনাম লাইন ৩", h3));
+            // v0.9.3: programme cards carry a real time field so the
+            // তারিখ/সময়/স্থান structure is data, not buried in the sub
+            // line. Default blank: old projects gain no sample time.
+            if (programme) list.Add(new FieldDef("time", "সময় (ঐচ্ছিক)"));
             list.Add(new FieldDef("sub", "নিচের লাইন", sub));
             list.Add(new FieldDef("name", "নাম (ঐচ্ছিক, বসালে কার্ডে দেখাবে)"));
             list.Add(new FieldDef("title", "পদবি", title: true));
@@ -904,34 +1001,34 @@ namespace BanshkhaliJamaatStudio
             // কর্মসূচি (10 square)
             new TypeDef("seminar", "সেমিনার", "card", "কর্মসূচি",
                 NewsFields("সেমিনার", "আলোচনা সভা ও", "সেমিনার",
-                    "বিষয় এখানে বসবে  ।  প্রধান আলোচক: নাম এখানে বসবে")),
+                    "বিষয় এখানে বসবে  ।  প্রধান আলোচক: নাম এখানে বসবে", programme: true)),
             new TypeDef("training", "প্রশিক্ষণ কর্মশালা", "card", "কর্মসূচি",
                 NewsFields("প্রশিক্ষণ", "প্রশিক্ষণ কর্মশালা", "",
-                    "তারিখ ও স্থান এখানে বসবে  ।  প্রশিক্ষক: নাম এখানে বসবে")),
+                    "প্রশিক্ষক: নাম এখানে বসবে", programme: true)),
             new TypeDef("iftar", "ইফতার মাহফিল", "card", "কর্মসূচি",
                 NewsFields("ইফতার মাহফিল", "ইফতার ও দোয়া", "মাহফিল অনুষ্ঠিত",
-                    "স্থানের নাম এখানে বসবে  ।  প্রধান অতিথি: নাম এখানে বসবে")),
+                    "স্থানের নাম এখানে বসবে  ।  প্রধান অতিথি: নাম এখানে বসবে", programme: true)),
             new TypeDef("sports", "ক্রীড়া প্রতিযোগিতা", "card", "কর্মসূচি",
                 NewsFields("ক্রীড়া", "ক্রীড়া প্রতিযোগিতা", "ফাইনাল ও পুরস্কার বিতরণ",
-                    "স্থানের নাম এখানে বসবে")),
+                    "স্থানের নাম এখানে বসবে", programme: true)),
             new TypeDef("cultural", "সাংস্কৃতিক অনুষ্ঠান", "card", "কর্মসূচি",
                 NewsFields("সাংস্কৃতিক অনুষ্ঠান", "সাংস্কৃতিক অনুষ্ঠান", "",
-                    "পরিবেশনায়: দলের নাম এখানে বসবে  ।  স্থান এখানে বসবে")),
+                    "পরিবেশনায়: দলের নাম এখানে বসবে", programme: true)),
             new TypeDef("tree", "বৃক্ষরোপণ/পরিচ্ছন্নতা", "card", "কর্মসূচি",
                 NewsFields("অভিযান", "বৃক্ষরোপণ ও পরিচ্ছন্নতা", "অভিযান",
-                    "স্থানের নাম এখানে বসবে")),
+                    "স্থানের নাম এখানে বসবে", programme: true)),
             new TypeDef("blood", "রক্তদান কর্মসূচি", "card", "কর্মসূচি",
                 NewsFields("রক্তদান", "স্বেচ্ছায় রক্তদান", "কর্মসূচি",
-                    "তারিখ ও স্থান এখানে বসবে")),
+                    "বিস্তারিত এখানে বসবে (নমুনা লেখা)", programme: true)),
             new TypeDef("scholarship", "বৃত্তি/পুরস্কার", "card", "কর্মসূচি",
                 NewsFields("বৃত্তি ও পুরস্কার", "মেধাবী শিক্ষার্থীদের", "বৃত্তি প্রদান",
-                    "প্রধান অতিথি: নাম এখানে বসবে")),
+                    "প্রধান অতিথি: নাম এখানে বসবে", programme: true)),
             new TypeDef("welcome", "স্বাগতম/সংবর্ধনা", "card", "কর্মসূচি",
                 NewsFields("স্বাগতম", "স্বাগতম ও সংবর্ধনা", "",
-                    "নাম এখানে বসবে  ।  পদবি এখানে বসবে")),
+                    "নাম এখানে বসবে  ।  পদবি এখানে বসবে", programme: true)),
             new TypeDef("farewell", "বিদায় সংবর্ধনা", "card", "কর্মসূচি",
                 NewsFields("বিদায় সংবর্ধনা", "বিদায় সংবর্ধনা", "",
-                    "নাম এখানে বসবে  ।  দীর্ঘদিনের অবদানের জন্য কৃতজ্ঞতা (নমুনা লেখা)")),
+                    "নাম এখানে বসবে  ।  দীর্ঘদিনের অবদানের জন্য কৃতজ্ঞতা (নমুনা লেখা)", programme: true)),
             // কার্ড (7 square)
             new TypeDef("programme", "কর্মসূচি কার্ড", "card", "কার্ড",
                 new FieldDef("date", "তারিখ (ক্যালেন্ডার থেকে বাছুন)"),
